@@ -1,0 +1,31 @@
+standard: krypton-baseline
+name: Krypton Security Baseline
+version: "1"
+controls:
+  - id: KRY-DEP-01
+    title: No High or Critical vulnerabilities in dependencies
+    description: >-
+      Scan the npm and Cargo lockfiles with Trivy at least every 30 days.
+      The latest scan must contain no unsuppressed High or Critical findings.
+    title_th: Dependencies ต้องไม่มีช่องโหว่ระดับ High หรือ Critical
+    description_th: >-
+      สแกน lockfile ของ npm และ Cargo ด้วย Trivy อย่างน้อยทุก 30 วัน
+      ผลสแกนล่าสุดต้องไม่มีช่องโหว่ระดับ High หรือ Critical ที่ไม่ได้ยกเว้น
+    automated:
+      category: dependency
+      min_severity: high
+      max_scan_age_days: 30
+
+  - id: KRY-SEC-01
+    title: No secrets detected in Git history
+    description: >-
+      Scan the Git history with Gitleaks at least every 30 days.
+      The latest scan must contain no unsuppressed findings at Low severity or above.
+    title_th: ต้องไม่พบ secret ในประวัติ Git
+    description_th: >-
+      สแกนประวัติ Git ด้วย Gitleaks อย่างน้อยทุก 30 วัน
+      ผลสแกนล่าสุดต้องไม่มีรายการระดับ Low ขึ้นไปที่ไม่ได้ยกเว้น
+    automated:
+      category: secret
+      min_severity: low
+      max_scan_age_days: 30

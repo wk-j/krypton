@@ -1,0 +1,8 @@
+scans:
+  - category: dependency
+    command: >-
+      trivy fs --scanners vuln --offline-scan --include-dev-deps
+      --skip-dirs .delta/worktrees --format sarif --output {out} .
+  - category: secret
+    command: >-
+      gitleaks git --redact=100 --report-format sarif --report-path {out} .
