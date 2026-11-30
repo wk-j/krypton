@@ -1,4 +1,4 @@
-.PHONY: dev build install uninstall clean extension remote-runtime
+.PHONY: dev build install install-kwf uninstall clean extension remote-runtime
 
 APP_NAME := Krypton
 # Honour CARGO_TARGET_DIR and build.target-dir instead of assuming src-tauri/target.
@@ -13,6 +13,8 @@ BRIDGE_NAME := krypton-bridge
 BRIDGE_PATH = $(RELEASE_DIR)/$(BRIDGE_NAME)
 REMOTE_RUNTIME_PATH = $(RELEASE_DIR)/krypton-remote
 CLI_INSTALL_DIR ?= $(HOME)/.local/bin
+KWF_VERSION = $(shell node -p "require('./workflows-cli/package.json').version")
+KWF_TARBALL = workflows-cli/krypton-workflows-$(KWF_VERSION).tgz
 
 # Start development server with hot-reload
 dev:
@@ -40,6 +42,13 @@ extension:
 remote-runtime:
 	cargo build --release --manifest-path src-tauri/Cargo.toml -p krypton-remote
 	@echo "Built $(REMOTE_RUNTIME_PATH)"
+
+# Install the standalone workflow CLI (requires Node >=22.12; no app build).
+install-kwf:
+	npm --prefix workflows-cli ci
+	npm --prefix workflows-cli pack --pack-destination "$(CURDIR)/workflows-cli"
+	npm install --global "./$(KWF_TARBALL)"
+	@echo "Installed kwf. Run 'kwf list' to see available workflows."
 
 # Build and install to /Applications
 install: build extension

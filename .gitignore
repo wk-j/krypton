@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 dist/
+workflows-cli/*.tgz
 src-tauri/remote-binaries/*/krypton-remote
 src-tauri/remote-binaries/*/kryptonctl
 

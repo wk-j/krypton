@@ -48,6 +48,7 @@ Listed by spec number. Older specs remain in this directory.
 | 403 | [Compact Session Info Layout](./0403-compact-session-info-layout.md) |
 | 404 | [Rails Dock — Check Rules and the Check Page](./0404-rails-check-enforced-rules.md) |
 | 405 | [Git AI Commit Message and Key Hints](./0405-git-ai-commit-message-and-key-hints.md) |
+| 406 | [Portable Workflow CLI](./0406-portable-workflow-cli.md) |
 
 ## ADRs (31)
 
