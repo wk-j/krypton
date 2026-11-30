@@ -6,6 +6,8 @@ import {
   type E2eRunInfo,
   type E2eStatus,
   e2eCaseMarks,
+  formatE2eCaseDetail,
+  formatE2ePending,
   formatE2eRunSummary,
   formatE2eStatus,
   githubRepoUrl,
@@ -247,5 +249,23 @@ describe('githubRepoUrl', () => {
     expect(githubRepoUrl('git@github.com:bcircle/tli-api-service.git')).toBe('https://github.com/bcircle/tli-api-service');
     expect(githubRepoUrl('https://github.com/bcircle/tli-api-service\n')).toBe('https://github.com/bcircle/tli-api-service');
     expect(githubRepoUrl('https://gitlab.com/a/b.git')).toBeNull();
+  });
+});
+
+describe('command prefix (spec 407)', () => {
+  const blank: E2eStatus = {
+    initialized: false, manifest: null, errors: [], cases: [], runs: [], issues: null, issuesError: null, activeLaunch: null,
+  };
+
+  it('defaults to the harness spelling', () => {
+    expect(formatE2eStatus('#e2e', blank)).toBe('#e2e\nnot initialized — #e2e init');
+    expect(formatE2eCaseDetail('#e2e status 1', blank, '1')).toBe('#e2e status 1\nnot initialized — #e2e init');
+    expect(formatE2ePending('#e2e run 1', '1', 0)).toMatch(/· #e2e cancel to stop$/);
+  });
+
+  it('names the CLI when given its prefix', () => {
+    expect(formatE2eStatus('kwf e2e status', blank, 'kwf e2e')).toBe('kwf e2e status\nnot initialized — kwf e2e init');
+    expect(formatE2eCaseDetail('kwf e2e status 1', blank, '1', 'kwf e2e')).toContain('— kwf e2e init');
+    expect(formatE2ePending('kwf e2e run 1', '1', 0, 'kwf e2e')).toMatch(/· kwf e2e cancel to stop$/);
   });
 });

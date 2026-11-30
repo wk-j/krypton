@@ -285,12 +285,13 @@ function table(rows: readonly (readonly string[])[]): string[] {
   );
 }
 
-const NOT_INITIALIZED = 'not initialized — #e2e init';
+/** `prefix` is how the reader types the command: `#e2e` in the harness, `kwf e2e` in the CLI (spec 407). */
+const notInitialized = (prefix: string): string => `not initialized — ${prefix} init`;
 
-export function formatE2eStatus(command: string, status: E2eStatus): string {
+export function formatE2eStatus(command: string, status: E2eStatus, prefix = '#e2e'): string {
   const lines = [command];
   if (!status.initialized) {
-    lines.push(NOT_INITIALIZED);
+    lines.push(notInitialized(prefix));
     return lines.join('\n');
   }
   if (status.manifest) lines.push(status.manifest.name);
@@ -339,10 +340,10 @@ function failedLines(run: E2eRunInfo): string[] {
   return lines;
 }
 
-export function formatE2eCaseDetail(command: string, status: E2eStatus, caseId: string): string {
+export function formatE2eCaseDetail(command: string, status: E2eStatus, caseId: string, prefix = '#e2e'): string {
   const lines = [command];
   if (!status.initialized) {
-    lines.push(NOT_INITIALIZED);
+    lines.push(notInitialized(prefix));
     return lines.join('\n');
   }
   const c = status.cases.find((entry) => entry.id === caseId);
@@ -378,8 +379,8 @@ export function formatE2eCaseDetail(command: string, status: E2eStatus, caseId: 
   return lines.join('\n');
 }
 
-export function formatE2ePending(command: string, caseId: string, startedAtMs: number): string {
-  return `${command}\nrunning ${caseId} · started ${clockTime(startedAtMs)} · #e2e cancel to stop`;
+export function formatE2ePending(command: string, caseId: string, startedAtMs: number, prefix = '#e2e'): string {
+  return `${command}\nrunning ${caseId} · started ${clockTime(startedAtMs)} · ${prefix} cancel to stop`;
 }
 
 export function formatE2eRunSummary(command: string, run: E2eRunInfo, c?: E2eCaseInfo): string {

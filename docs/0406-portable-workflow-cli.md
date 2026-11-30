@@ -4,6 +4,8 @@
 > Date: 2026-11-30
 > Milestone: Standalone workflow instructions
 
+> Later: [0407](0407-kwf-e2e-runtime.md) (2026-11-30) adds `kwf e2e`, the one command that executes: it runs a project's e2e adapter and records launches under `.krypton/e2e/`. `list`, `show` and `prompt` stay instruction-only, and `e2e` leaves the exclusion map.
+
 ## Problem
 
 Krypton's built-in workflow instructions are useful in other AI coding agents,

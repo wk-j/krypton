@@ -11,6 +11,8 @@
 
 > Rev 5 (2026-11-03, Implemented): seven optional check fields, `kind`, `step`, `target`, `params`, `evidence`, `expected` and `actual`, so a reader can tell preconditions, calls and expected results apart and see what each call sent. See [Rev 5 — Check Fields](#rev-5--check-fields).
 
+> Later: [0407](0407-kwf-e2e-runtime.md) (2026-11-30) ports Contract v1 to TypeScript as `kwf e2e`, moves the guide texts to `src-tauri/src/e2e-contract.md` and `e2e-bootstrap.md`, pins the Rust and TypeScript validators to one fixture file, and adds the launch lock `.krypton/e2e/active.json`, which Krypton writes and honours.
+
 ## Problem
 
 User, 2026-10-23, in order:

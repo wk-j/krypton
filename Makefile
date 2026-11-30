@@ -45,8 +45,7 @@ remote-runtime:
 
 # Install the standalone workflow CLI (requires Node >=22.12; no app build).
 install-kwf:
-	npm --prefix workflows-cli ci
-	npm --prefix workflows-cli pack --pack-destination "$(CURDIR)/workflows-cli"
+	cd workflows-cli && npm ci && npm pack
 	npm install --global "./$(KWF_TARBALL)"
 	@echo "Installed kwf. Run 'kwf list' to see available workflows."
 

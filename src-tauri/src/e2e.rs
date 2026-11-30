@@ -1794,6 +1794,113 @@ async fn list_cases(root: &Path, manifest: &Manifest) -> Result<Vec<Case>, Strin
     validate_case_list(&value).map_err(|errors| prefix_errors("list", &errors).join("; "))
 }
 
+// ─── Launch lock (spec 407) ─────────────────────────────────────────
+
+/// `.krypton/e2e/active.json`: the launch running on a project, on disk so
+/// that `kwf e2e` (another process) and Krypton never run two at once.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActiveLock {
+    /// `krypton` or `kwf`.
+    pub owner: String,
+    /// The process that owns the launch.
+    pub pid: u32,
+    /// The adapter's process group, known once it is spawned.
+    #[serde(default)]
+    pub pgid: Option<i32>,
+    pub launch_id: String,
+    pub case_id: String,
+    pub started_at: String,
+}
+
+fn lock_path(root: &Path) -> PathBuf {
+    e2e_dir(root).join("active.json")
+}
+
+fn pid_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        if pid <= 0 {
+            return false;
+        }
+        // Signal 0 only checks that the process exists.
+        let rc = unsafe { libc::kill(pid, 0) };
+        rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+pub(crate) fn read_lock(root: &Path) -> Option<ActiveLock> {
+    let text = std::fs::read_to_string(lock_path(root)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// A live launch that another process owns.
+pub(crate) fn foreign_launch(root: &Path) -> Option<ActiveLock> {
+    read_lock(root).filter(|lock| lock.pid != std::process::id() && pid_alive(lock.pid))
+}
+
+fn lock_temp(root: &Path) -> PathBuf {
+    e2e_dir(root).join(format!(".active.{}.tmp", std::process::id()))
+}
+
+/// Take the lock. The file appears with its content in one step (hard link),
+/// so a reader never sees it empty. Err when a live foreign launch holds it.
+fn acquire_lock(root: &Path, lock: &ActiveLock) -> Result<(), String> {
+    let text = serde_json::to_string(lock).map_err(|e| e.to_string())?;
+    let tmp = lock_temp(root);
+    let path = lock_path(root);
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let mut outcome = Err("busy".to_string());
+    for _ in 0..2 {
+        match std::fs::hard_link(&tmp, &path) {
+            Ok(()) => {
+                outcome = Ok(());
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if foreign_launch(root).is_some() {
+                    break;
+                }
+                // Stale: its owner is gone, or it is a leftover of this process.
+                let _ = std::fs::remove_file(&path);
+            }
+            Err(e) => {
+                outcome = Err(format!("{}: {e}", path.display()));
+                break;
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+    outcome
+}
+
+/// Rewrite the lock this process holds (the adapter's group is now known).
+fn update_lock(root: &Path, lock: &ActiveLock) {
+    let tmp = lock_temp(root);
+    let written = serde_json::to_string(lock)
+        .map_err(|e| e.to_string())
+        .and_then(|text| std::fs::write(&tmp, text).map_err(|e| e.to_string()))
+        .and_then(|_| std::fs::rename(&tmp, lock_path(root)).map_err(|e| e.to_string()));
+    if let Err(e) = written {
+        log::warn!("e2e: cannot update the launch lock: {e}");
+    }
+}
+
+/// Remove the lock when it still names this launch.
+fn release_lock(root: &Path, launch_id: &str) {
+    if read_lock(root).is_some_and(|lock| lock.launch_id == launch_id) {
+        let _ = std::fs::remove_file(lock_path(root));
+    }
+}
+
 // ─── State + launches ───────────────────────────────────────────────
 
 struct Active {
@@ -1850,6 +1957,8 @@ impl Drop for ActiveGuard<'_> {
         {
             active.remove(&self.root);
         }
+        drop(active);
+        release_lock(&self.root, &self.launch_id);
     }
 }
 
@@ -1923,8 +2032,23 @@ pub(crate) async fn run_launch(
             return Err("busy".to_string());
         }
         let launch_id = allocate_launch_id(&runs, Utc::now());
+        // Spec 407: `busy` too when a live `kwf e2e` launch holds the project.
+        acquire_lock(
+            root,
+            &ActiveLock {
+                owner: "krypton".to_string(),
+                pid: std::process::id(),
+                pgid: None,
+                launch_id: launch_id.clone(),
+                case_id: case_id.to_string(),
+                started_at: started_at.clone(),
+            },
+        )?;
         let dir = runs.join(&launch_id);
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            release_lock(root, &launch_id);
+            return Err(format!("{}: {e}", dir.display()));
+        }
         active.insert(
             root.to_path_buf(),
             Active {
@@ -1993,6 +2117,17 @@ pub(crate) async fn run_launch(
                     _ => false,
                 }
             };
+            update_lock(
+                root,
+                &ActiveLock {
+                    owner: "krypton".to_string(),
+                    pid: std::process::id(),
+                    pgid,
+                    launch_id: launch_id.clone(),
+                    case_id: case_id.to_string(),
+                    started_at: start.started_at.clone(),
+                },
+            );
             if cancel_now {
                 kill_group(pgid, Signal::Term);
             }
@@ -2030,7 +2165,8 @@ pub(crate) fn cancel_launch(state: &Arc<E2eState>, root: &Path) -> bool {
     let (launch_id, pgid) = {
         let mut active = state.lock();
         let Some(entry) = active.get_mut(root) else {
-            return false;
+            drop(active);
+            return cancel_foreign(root);
         };
         entry.cancelled = true;
         (entry.launch_id.clone(), entry.pgid)
@@ -2050,6 +2186,26 @@ pub(crate) fn cancel_launch(state: &Arc<E2eState>, root: &Path) -> bool {
     true
 }
 
+/// Spec 407: a launch `kwf e2e` owns is cancelled by its owner — SIGTERM asks
+/// it to stop the adapter and record the launch as cancelled.
+fn cancel_foreign(root: &Path) -> bool {
+    let Some(lock) = foreign_launch(root).filter(|lock| lock.owner == "kwf") else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        match i32::try_from(lock.pid) {
+            Ok(pid) if pid > 0 => unsafe { libc::kill(pid, libc::SIGTERM) == 0 },
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = lock;
+        false
+    }
+}
+
 /// App-exit drain: SIGTERM every active launch's process group.
 pub fn shutdown(state: &E2eState) {
     for active in state.lock().values() {
@@ -2066,7 +2222,14 @@ struct Gathered {
 }
 
 async fn gather(state: &E2eState, root: &Path, include_issues: bool) -> Gathered {
-    let active_launch = state.active_launch(root);
+    // Spec 407: a launch `kwf e2e` is running counts as the active one.
+    let active_launch = state.active_launch(root).or_else(|| {
+        foreign_launch(root).map(|lock| E2eActiveLaunch {
+            launch_id: lock.launch_id,
+            case_id: lock.case_id,
+            started_at: lock.started_at,
+        })
+    });
     let ledger = read_ledger(root);
     let krypton = krypton_runs(
         root,
@@ -2270,7 +2433,7 @@ pub(crate) async fn run_case(
     params: &BTreeMap<String, String>,
     fresh: bool,
 ) -> Result<E2eRunInfo, String> {
-    if state.lock().contains_key(root) {
+    if state.lock().contains_key(root) || foreign_launch(root).is_some() {
         return Err("busy".to_string());
     }
     let manifest = load_manifest(root)?;
@@ -2299,7 +2462,7 @@ pub(crate) async fn rerun_last(state: &E2eState, root: &Path) -> Result<E2eRunIn
             LedgerLine::Finish(_) => None,
         })
         .ok_or_else(|| "no previous launch".to_string())?;
-    if state.lock().contains_key(root) {
+    if state.lock().contains_key(root) || foreign_launch(root).is_some() {
         return Err("busy".to_string());
     }
     // Best effort: the hash and code need the case's `list` entry.
@@ -2828,362 +2991,111 @@ pub async fn e2e_find_run(
 
 // ─── Guide texts ────────────────────────────────────────────────────
 
-pub(crate) const CONTRACT_MD: &str = r##"# Krypton E2E Adapter Contract v1
+pub(crate) const CONTRACT_MD: &str = include_str!("e2e-contract.md");
 
-> Written by Krypton on every `#e2e init`. Do not edit — it is overwritten.
-> Krypton's validator is the source of truth; `e2e_adapter_check` runs it.
-
-Krypton runs and tracks this project's end-to-end tests from the ACP Harness
-(`#e2e status`, `#e2e run`, `#e2e rerun`, `#e2e cancel`, `#e2e report`). It does
-not know your test stack. It talks to one **adapter** — a command you provide —
-through three subcommands and one normalized **Result** JSON per run.
-
-## Files in `.krypton/e2e/`
-
-| File | Written by |
-|---|---|
-| `CONTRACT.md`, `BOOTSTRAP.md` | Krypton (every `#e2e init`) |
-| `PLAN.md` | the lane (Bootstrap mode only); Krypton never reads it |
-| `project.toml` | the lane or the user |
-| adapter files (optional; the adapter may live elsewhere in the repo) | the lane or the user |
-| `launches.jsonl`, `runs/<launchId>/result.json`, `runs/<launchId>/log` | Krypton |
-
-## Manifest: `.krypton/e2e/project.toml`
-
-```toml
-version = 1                                     # required, must be 1
-name = "my-app e2e"                             # required, non-empty
-adapter = ["node", ".krypton/e2e/adapter.mjs"]  # required argv prefix, run with cwd = repo root
-history = true                                  # optional (default false): adapter implements `history`
-issue_label = "type: Automate E2E"              # optional: GitHub label of e2e issues (status marks)
-create_prompt = "Write the e2e case for {issue_url} following e2e/README.md."        # optional: `#e2e case <issue>`
-report_prompt = "Post run {run_id} ({result_path}) as a comment on {issue_url}; the comment must contain {run_id}."  # optional: `#e2e report`
-```
-
-- `adapter` is a non-empty array of non-empty strings. `adapter[0]` is either a
-  path containing `/` (relative to the repo root, or absolute) or a bare program
-  name found on the user's login-shell `PATH`.
-- Placeholders: `create_prompt` → `{issue}`, `{issue_url}`; `report_prompt` →
-  `{issue}`, `{issue_url}`, `{run_id}`, `{result_path}`.
-- Unknown keys are warnings, not errors.
-
-## Subcommands
-
-Krypton spawns `<adapter…> <subcommand> …` with the repo root as cwd, the
-user's login-shell environment, **stdin closed** (no TTY — nothing may prompt),
-and its own process group (cancel kills the whole group).
-
-| Subcommand | Output | Rule |
-|---|---|---|
-| `<adapter…> list` | stdout: `{"version":1,"cases":[Case]}` | exit 0 within 60 s |
-| `<adapter…> run <caseId> [--param k=v]…` | log on stdout/stderr; write the Result JSON to the file named by `$KRYPTON_E2E_RESULT` before exiting | exit code is informational |
-| `<adapter…> history` | stdout: `{"version":1,"runs":[Result]}` — runs made outside Krypton | only when `history = true`; exit 0 within 60 s |
-
-- `list` and `history` print **only** the JSON on stdout (diagnostics go to
-  stderr). Non-zero exit or > 60 s is an error; Krypton shows the last 20
-  stderr lines.
-- `run` receives each parameter as a separate `--param` `key=value` pair,
-  sorted by key. It must accept any parameter the case declares in `params` or
-  `fresh`.
-- `$KRYPTON_E2E_RESULT` is an absolute path. Create its parent directory if it
-  does not exist. A run that writes no Result shows as `NO RESULT`; an invalid
-  one as `INVALID RESULT`.
-- Krypton captures stdout+stderr of `run` into `runs/<launchId>/log` (5 MB cap).
-
-## Case (one entry of `list`)
-
-```json
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Krypton e2e case list v1",
-  "type": "object",
-  "required": ["version", "cases"],
-  "properties": {
-    "version": { "const": 1 },
-    "cases": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["id", "title"],
-        "properties": {
-          "id": { "type": "string", "minLength": 1, "pattern": "^[^-]", "description": "unique across the list; must not start with '-'" },
-          "title": { "type": "string", "minLength": 1 },
-          "code": { "type": "string", "description": "short human code, e.g. a test-plan id" },
-          "issue": { "type": "integer", "minimum": 1, "description": "GitHub issue number this case covers" },
-          "params": { "type": "object", "additionalProperties": { "type": ["string", "number"] }, "description": "declared parameters and their defaults" },
-          "fresh": { "type": "object", "additionalProperties": { "type": "string" }, "description": "params that request single-use data, used by `#e2e run --fresh`" },
-          "files": { "type": "array", "items": { "type": "string", "description": "repo-relative path (file or directory); no absolute paths, no '..'" } },
-          "map": { "type": "string", "description": "repo-relative path to the case's system map (TOML); no absolute paths, no '..'" }
-        }
-      }
-    }
-  }
-}
-```
-
-- `files` lists the case's own source (e.g. `["e2e/cases/1331"]`). Krypton
-  hashes them to mark a case `edited` since its last PASS and `uncommitted`
-  when git shows changes.
-- `fresh`: `#e2e run <case> --fresh` starts from the case's `fresh` map, then
-  explicit `k=v` arguments override it. Use it for single-use data, e.g.
-  `{"tempRpNo": "new"}` meaning "create a new record instead of reusing one".
-- `map` (optional) points at the case's system map (see "Map file"). Cases
-  may share one file.
-
-## Result (written by `run`, items of `history`)
-
-```json
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Krypton e2e Result v1",
-  "type": "object",
-  "required": ["version", "caseId", "runId", "verdict", "startedAt", "finishedAt", "checks"],
-  "properties": {
-    "version": { "const": 1 },
-    "caseId": { "type": "string", "minLength": 1 },
-    "runId": { "type": "string", "minLength": 1, "description": "the adapter's own id, unique per case and stable" },
-    "verdict": { "enum": ["PASS", "FAIL", "ERROR", "BLOCKED"] },
-    "startedAt": { "type": "string", "format": "date-time", "description": "RFC 3339" },
-    "finishedAt": { "type": "string", "format": "date-time", "description": "RFC 3339" },
-    "env": { "type": "string", "description": "target environment name" },
-    "versions": { "type": "object", "additionalProperties": { "type": "string" }, "description": "component → version under test" },
-    "params": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } },
-    "checks": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["label", "status"],
-        "properties": {
-          "group": { "type": "string" },
-          "label": { "type": "string", "minLength": 1 },
-          "status": { "enum": ["pass", "fail", "skip", "blocked", "info"] },
-          "detail": { "type": "string" },
-          "at": { "type": "string", "description": "id of the map node this check is about: the node it proves when it passes, the node where the failure was found when it fails" },
-          "kind": { "enum": ["precondition", "step", "expect"], "description": "precondition: the environment or test data is ready; step: something the harness did to the system; expect: one expected result" },
-          "step": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,47}$", "description": "on a kind step check: declares the step; on any other check: links it to that step" },
-          "target": {
-            "type": "object",
-            "required": ["type", "name"],
-            "properties": {
-              "type": { "enum": ["http", "db", "log", "file", "ui", "cli", "process", "other"] },
-              "name": { "type": "string", "minLength": 1, "maxLength": 200, "description": "one line, e.g. POST /orders, app.orders, api application.log" }
-            }
-          },
-          "params": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] }, "description": "inputs the step sent, or the keys a read used" },
-          "evidence": {
-            "type": "object",
-            "required": ["artifact"],
-            "properties": {
-              "artifact": { "type": "string", "minLength": 1, "description": "label of an entry in artifacts" },
-              "pointer": { "type": "string", "pattern": "^(/.*)?$", "description": "RFC 6901 JSON Pointer into a .json artifact" }
-            }
-          },
-          "expected": { "type": "string", "description": "what the check wanted; JSON text for structured values" },
-          "actual": { "type": "string", "description": "what the check saw; JSON text for structured values" }
-        }
-      }
-    },
-    "artifacts": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["label", "path"],
-        "properties": { "label": { "type": "string", "minLength": 1 }, "path": { "type": "string", "minLength": 1 } }
-      }
-    },
-    "message": { "type": "string" }
-  }
-}
-```
-
-## Check fields
-
-Only `label` and `status` are required. A reader ignores a field it does not
-know, so write what your runner already records.
-
-| Field | Meaning |
-|---|---|
-| `group` | The section the check belongs to, e.g. the expected result a set of checks proves. The role goes in `kind`, not here. |
-| `detail` | One line saying what was observed. Keep it even when `expected`/`actual` are set: `#e2e status` shows only `detail`. |
-| `at` | The map node the check is about (see "Map file"). |
-| `kind` | `precondition`: the environment or test data is ready (a failure is `blocked`). `step`: something the harness did to the system, such as an API call, a file drop or a UI action. `expect`: one expected result. A note (`status: "info"`) needs no `kind`. |
-| `step` | On a `kind: "step"` check, declares the step; the key is unique in the Result. On any other check, links it to that step, so a reader shows each call with the checks about it. |
-| `target` | What the check called or read: `type` (`http`, `db`, `log`, `file`, `ui`, `cli`, `process`, `other`) and `name` (`POST /orders`, `app.orders`, `api application.log`). |
-| `params` | The inputs the step sent (the key fields of the request), or the keys a read used. Scalars only. |
-| `evidence` | Where the raw material is: `artifact` is the `label` of an entry in `artifacts`; `pointer` is a JSON Pointer (RFC 6901) into it when it is a `.json` file. Put large bodies there, not in the check. |
-| `expected`, `actual` | What the check wanted and what it saw, as text (JSON text for structured values). |
-
-`e2e_adapter_check` reports a `step` declared twice, a link to an undeclared
-step and an `evidence.artifact` that is not an artifact label, and warns about a
-`precondition` with status `fail`.
-
-One call and two checks about it:
-
-```json
-[
-  { "kind": "step", "step": "create-order", "label": "create an order", "status": "pass", "detail": "201",
-    "target": { "type": "http", "name": "POST /orders" },
-    "params": { "sku": "A-1", "qty": 2 },
-    "evidence": { "artifact": "evidence", "pointer": "/calls/create-order" } },
-  { "kind": "expect", "step": "create-order", "group": "1. an order is created", "label": "HTTP status",
-    "status": "pass", "detail": "= 201", "expected": "201", "actual": "201",
-    "target": { "type": "http", "name": "POST /orders" } },
-  { "kind": "expect", "step": "create-order", "group": "1. an order is created", "label": "one row in orders",
-    "status": "pass", "detail": "rows=1", "expected": "1", "actual": "1",
-    "target": { "type": "db", "name": "app.orders" }, "params": { "sku": "A-1" } }
-]
-```
-
-## Map file
-
-A case may point `map` at a small TOML picture of the system under test.
-`#e2e open` draws it with one pin per (`at`, `group`) of the run's checks.
-
-```toml
-version = 1                 # required, must be 1
-direction = "LR"            # optional: LR (default) | TB
-
-[[group]]                   # optional; drawn as a box; no nesting
-id = "rust"
-label = "Rust · control.rs"
-
-[[node]]
-id = "validate"             # ^[a-z0-9][a-z0-9._-]{0,47}$, unique
-label = "request check"     # "\n" breaks a line; ≤ 3 lines of ≤ 60 chars
-group = "rust"              # optional, must name a group
-shape = "box"               # box (default) | gate | store | actor
-source = "src-tauri/src/control.rs:264"  # optional, one line ≤ 200 chars
-
-[[edge]]
-from = "harness-directory"  # must name a node
-to = "axum"                 # must name a node
-label = "acp_control_reply" # optional; same line rules as node labels
-kind = "reply"              # flow (default) | reply | refused
-```
-
-- Limits: file ≤ 64 KiB; ≤ 60 nodes, ≤ 120 edges, ≤ 20 groups. Node and group
-  labels are required.
-- Edge kinds: `flow` is a step a request takes. `reply` is a response going
-  back; it is drawn but not followed when Krypton decides which nodes a check
-  reaches. `refused` is a connection the system must refuse, drawn with a cross.
-- A check's `at` must be the id of a node in its case's map;
-  `e2e_adapter_check` reports any other `at` as an error.
-- Unknown keys are warnings, not errors.
-
-## Rules
-
-- **Paths** (`files`, `map`, `artifacts[].path`) are relative to the repo root.
-- **runId** is the adapter's own id, unique per case and stable: the same run
-  reported by `run` and later by `history` must carry the same `runId`, because
-  Krypton dedupes by `(caseId, runId)`. A timestamp like `20261023T082053Z` works.
-- **Verdicts.** `PASS` every expected result held. `FAIL` the app was exercised
-  and at least one expected result did not hold. `BLOCKED` a precondition failed
-  (environment down, missing data or secret) and the app was never exercised —
-  never report that as `FAIL`. `ERROR` the harness itself broke.
-- **Checks.** One check per expected result (`kind: "expect"`), in order;
-  `group` is the section. `detail` says what was observed. `info` is for
-  notes, not assertions. See "Check fields".
-- **Secrets** come from environment variables; never write their values into
-  the Result (`target`, `params`, `expected` and `actual` included), the log or
-  the repo. Write a URL that carries a token as its template (`/items/{token}`).
-- Nothing may wait for input: stdin is closed. SSH must use keys/agent
-  (`BatchMode=yes`).
-
-## Smoke procedure (end of `#e2e init`)
-
-1. Run the first case through the adapter exactly as Krypton would:
-
-   ```sh
-   KRYPTON_E2E_RESULT=.krypton/e2e/smoke-result.json <adapter…> run <first case id>
-   ```
-
-2. Call the MCP tool `e2e_adapter_check` with
-   `{"result_path": ".krypton/e2e/smoke-result.json"}`.
-3. Fix every reported error and repeat until it returns `"ok": true`.
-
-Any verdict is acceptable for the smoke run: `BLOCKED` because the environment
-is down still proves the wiring.
-"##;
-
-pub(crate) const BOOTSTRAP_MD: &str = r##"# Krypton E2E Initialize — Adopt or Bootstrap
-
-> Written by Krypton on every `#e2e init`. Do not edit — it is overwritten.
-> Read `CONTRACT.md` in this directory first: it defines the manifest, the
-> adapter subcommands and the Result format.
-
-## 1. Survey the repo
-
-Read the README, package and build files, test folders, CI config,
-`.claude/skills`, `docs/`, and AGENTS.md / CLAUDE.md.
-
-## 2. Decide the mode
-
-- **Adopt** — the repo already runs e2e or integration tests against a running
-  app. Write `.krypton/e2e/project.toml` and an adapter in `.krypton/e2e/` that
-  wraps the existing runner (`list` enumerates its cases, `run` invokes it and
-  converts its report into a Result, `history` converts the reports it already
-  keeps). Do **not** change project code. Then go to step 5.
-- **Bootstrap** — nothing runs the app end to end. Build an e2e setup from zero
-  in two phases: plan (step 3), then build after the user approves (step 4).
-
-## 3. Bootstrap phase A — `PLAN.md`
-
-Write `.krypton/e2e/PLAN.md` with these seven sections, each answered from what
-the repo shows (say so when you are guessing):
-
-1. **What to test.** App kind (web UI, HTTP API, multi-service flow, CLI) and
-   the first case: an issue, or the main happy path.
-2. **Target environment.** A start command or an existing URL/host, and how the
-   runner checks that it is up. A missing or unreachable environment gives
-   `BLOCKED`, never `FAIL`.
-3. **Stack, with the reason.** Defaults unless the repo points elsewhere:
-   - web UI → Playwright Test;
-   - HTTP API → the repo's own test runner, or Hurl when it has none;
-   - multi-service flow → a script harness in the repo's language with
-     prepare / execute / verify steps;
-   - CLI → a script harness.
-4. **Layout**, and how a case maps to an issue (case id, `issue`, `files`).
-5. **Test data and secrets.** Which data is single-use and its `fresh` params.
-   Secrets by environment variable **name** only — never values.
-6. **Dependencies.** Project-local packages only (devDependencies etc.).
-   Machine-wide tools (browsers, runtimes, CLIs) are listed as manual steps for
-   the user; never install them yourself.
-7. **Manifest.** Proposed `issue_label`, `create_prompt`, `report_prompt`.
-
-Then **stop**. End your turn by asking the user to review and approve the plan
-(they may edit `PLAN.md` first). Write no other files in phase A.
-
-## 4. Bootstrap phase B — build (after the user approves)
-
-- Put the code in the repo (for example `e2e/`) and leave it **uncommitted**.
-  Follow the repo's AGENTS.md / CLAUDE.md conventions and language.
-- The runner implements `list`, `run` and `history` natively, so
-  `project.toml`'s `adapter` points straight at it, and it still runs by hand
-  from a terminal.
-- Preconditions (environment up, data and secrets present) are checked first;
-  any failure gives `BLOCKED`.
-- One check per expected result. Keep the raw evidence of every run (responses,
-  screenshots, logs) in a per-run folder and list it in `artifacts`.
-- Write a README for the e2e folder with a **"Run"** section and an **"Adding a
-  case"** section; `create_prompt` points at that README.
-- Implement the first case from the plan.
-- Never install machine-wide tools; list them as manual steps.
-
-## 5. Finish (both modes)
-
-1. Write `.krypton/e2e/project.toml` (see `CONTRACT.md`).
-2. Run the smoke procedure from `CONTRACT.md`:
-   `KRYPTON_E2E_RESULT=.krypton/e2e/smoke-result.json <adapter…> run <first case>`.
-3. Call `e2e_adapter_check {"result_path": ".krypton/e2e/smoke-result.json"}`
-   and fix errors until it returns ok. Any verdict (even `BLOCKED`) is fine.
-4. Report what you built and how to run it.
-
-**Never commit** — not in Adopt, not in Bootstrap. The user reviews and commits.
-"##;
+pub(crate) const BOOTSTRAP_MD: &str = include_str!("e2e-bootstrap.md");
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 407: the file `kwf e2e`'s TypeScript port asserts too
+    /// (workflows-cli/src/e2e/conformance.test.ts). Messages are compared
+    /// exactly, in sorted order.
+    #[test]
+    fn e2e_contract_conformance_fixtures() {
+        let entries: Vec<Value> =
+            serde_json::from_str(include_str!("../../src/workflows/e2e/conformance.json"))
+                .expect("conformance.json parses");
+        assert!(!entries.is_empty());
+        let split = |r: Result<Vec<String>, Vec<String>>| match r {
+            Ok(warnings) => (Vec::new(), warnings),
+            Err(errors) => (errors, Vec::new()),
+        };
+        let strings = |value: &Value| -> Vec<String> {
+            let mut out: Vec<String> = value
+                .as_array()
+                .expect("an array of messages")
+                .iter()
+                .map(|v| v.as_str().expect("a message").to_string())
+                .collect();
+            out.sort();
+            out
+        };
+        for entry in &entries {
+            let name = entry["name"].as_str().expect("name");
+            let input = &entry["input"];
+            let (mut errors, mut warnings) = match entry["kind"].as_str().expect("kind") {
+                "manifest" => {
+                    split(parse_manifest(input.as_str().expect("toml text")).map(|(_, w)| w))
+                }
+                "map" => split(parse_map(input.as_str().expect("toml text")).map(|(_, w)| w)),
+                "caseList" => split(validate_case_list(input).map(|_| Vec::new())),
+                "result" => split(validate_result(input, "").map(|_| Vec::new())),
+                "history" => (validate_history(input).1, Vec::new()),
+                "refs" => {
+                    let result = validate_result(input, "").expect("a valid result");
+                    let mut report = E2eAdapterCheck {
+                        ok: false,
+                        name: String::new(),
+                        cases: 0,
+                        errors: Vec::new(),
+                        warnings: Vec::new(),
+                    };
+                    check_result_refs(&result, &mut report);
+                    (report.errors, report.warnings)
+                }
+                other => panic!("{name}: unknown fixture kind {other}"),
+            };
+            errors.sort();
+            warnings.sort();
+            assert_eq!(errors, strings(&entry["errors"]), "{name}: errors");
+            assert_eq!(warnings, strings(&entry["warnings"]), "{name}: warnings");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn e2e_launch_lock_is_exclusive_and_clears_stale_owners() {
+        let dir = TempDir::new("lock");
+        let root = dir.0.as_path();
+        let lock = |pid: u32, launch: &str| ActiveLock {
+            owner: "kwf".to_string(),
+            pid,
+            pgid: None,
+            launch_id: launch.to_string(),
+            case_id: "c".to_string(),
+            started_at: "2026-11-30T00:00:00Z".to_string(),
+        };
+        // Our parent is alive and is not this process: a live foreign owner.
+        let parent = std::os::unix::process::parent_id();
+        std::fs::write(
+            lock_path(root),
+            serde_json::to_string(&lock(parent, "L1")).expect("json"),
+        )
+        .expect("write");
+        assert_eq!(
+            foreign_launch(root).map(|l| l.launch_id),
+            Some("L1".to_string())
+        );
+        assert_eq!(
+            acquire_lock(root, &lock(std::process::id(), "L2")),
+            Err("busy".to_string())
+        );
+        // A dead owner is stale: the next launch takes the lock.
+        std::fs::write(
+            lock_path(root),
+            serde_json::to_string(&lock(i32::MAX as u32, "L0")).expect("json"),
+        )
+        .expect("write");
+        assert!(foreign_launch(root).is_none());
+        assert_eq!(acquire_lock(root, &lock(std::process::id(), "L2")), Ok(()));
+        assert_eq!(read_lock(root).map(|l| l.launch_id), Some("L2".to_string()));
+        release_lock(root, "other");
+        assert!(lock_path(root).exists());
+        release_lock(root, "L2");
+        assert!(!lock_path(root).exists());
+    }
     use serde_json::json;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Instant;

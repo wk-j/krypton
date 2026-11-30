@@ -49,6 +49,7 @@ Listed by spec number. Older specs remain in this directory.
 | 404 | [Rails Dock — Check Rules and the Check Page](./0404-rails-check-enforced-rules.md) |
 | 405 | [Git AI Commit Message and Key Hints](./0405-git-ai-commit-message-and-key-hints.md) |
 | 406 | [Portable Workflow CLI](./0406-portable-workflow-cli.md) |
+| 407 | [kwf E2E Runtime](./0407-kwf-e2e-runtime.md) |
 
 ## ADRs (31)
 

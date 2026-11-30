@@ -1,0 +1,611 @@
+[
+  {
+    "name": "manifest: minimal",
+    "kind": "manifest",
+    "input": "version = 1\nname = \"x\"\nadapter = [\"node\", \"a.mjs\"]\n",
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "name": "manifest: every optional key, unknown keys warn",
+    "kind": "manifest",
+    "input": "version = 1\nname = \"x\"\nadapter = [\"./run\"]\nhistory = true\nissue_label = \"e2e\"\ncreate_prompt = \"c {issue}\"\nreport_prompt = \"r {run_id}\"\nzeta = 1\nalpha = \"a\"\n",
+    "errors": [],
+    "warnings": [
+      "unknown key \"alpha\"",
+      "unknown key \"zeta\""
+    ]
+  },
+  {
+    "name": "manifest: every field wrong",
+    "kind": "manifest",
+    "input": "version = 2\nname = \" \"\nadapter = []\nhistory = \"yes\"\nissue_label = \"\"\ncreate_prompt = 3\n",
+    "errors": [
+      "version: must be 1",
+      "name: must be a non-empty string",
+      "adapter: must be a non-empty array of non-empty strings",
+      "history: must be a boolean",
+      "issue_label: must be a non-empty string",
+      "create_prompt: must be a non-empty string"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "manifest: adapter items",
+    "kind": "manifest",
+    "input": "version = 1\nname = \"x\"\nadapter = [\"node\", \"\", 3]\n",
+    "errors": [
+      "adapter[1]: must be a non-empty string",
+      "adapter[2]: must be a non-empty string"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "manifest: version is an integer, not 1.0",
+    "kind": "manifest",
+    "input": "version = 1.0\nname = \"x\"\nadapter = [\"a\"]\n",
+    "errors": [
+      "version: must be 1"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "manifest: empty document",
+    "kind": "manifest",
+    "input": "",
+    "errors": [
+      "version: must be 1",
+      "name: must be a non-empty string",
+      "adapter: must be a non-empty array of non-empty strings"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "caseList: valid",
+    "kind": "caseList",
+    "input": {
+      "version": 1,
+      "cases": [
+        {
+          "id": "login",
+          "title": "Login",
+          "code": "TC-1",
+          "issue": 12,
+          "params": {
+            "user": "a",
+            "n": 2
+          },
+          "fresh": {
+            "user": "new"
+          },
+          "files": [
+            "e2e/cases/login"
+          ],
+          "map": "e2e/maps/auth.toml"
+        },
+        {
+          "id": "b",
+          "title": "B",
+          "code": null,
+          "issue": null,
+          "params": null,
+          "fresh": null,
+          "files": null,
+          "map": null
+        }
+      ]
+    },
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "name": "caseList: not an object",
+    "kind": "caseList",
+    "input": [],
+    "errors": [
+      "$: must be an object"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "caseList: no cases array",
+    "kind": "caseList",
+    "input": {
+      "version": 2
+    },
+    "errors": [
+      "version: must be 1",
+      "cases: must be an array"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "caseList: every case rule",
+    "kind": "caseList",
+    "input": {
+      "version": 1,
+      "cases": [
+        "x",
+        {
+          "id": "-a",
+          "title": "t"
+        },
+        {
+          "id": "a",
+          "title": "t"
+        },
+        {
+          "id": "a",
+          "title": ""
+        },
+        {
+          "title": "t",
+          "issue": 0,
+          "params": {
+            "a": true
+          },
+          "fresh": {
+            "b": 1
+          },
+          "files": [
+            "/abs",
+            "../x",
+            3
+          ],
+          "map": "../m"
+        },
+        {
+          "id": "b",
+          "title": "t",
+          "files": "x",
+          "map": 5,
+          "code": 1,
+          "issue": "7",
+          "params": []
+        }
+      ]
+    },
+    "errors": [
+      "cases[0]: must be an object",
+      "cases[1].id: \"-a\" must not start with '-'",
+      "cases[3].id: duplicate \"a\"",
+      "cases[3].title: must be a non-empty string",
+      "cases[4].id: required",
+      "cases[4].issue: 0 is not a positive integer",
+      "cases[4].params.a: must be a string or number",
+      "cases[4].fresh.b: must be a string",
+      "cases[4].files[0]: \"/abs\" must be a relative path without \"..\"",
+      "cases[4].files[1]: \"../x\" must be a relative path without \"..\"",
+      "cases[4].files[2]: must be a string",
+      "cases[4].map: \"../m\" must be a relative path without \"..\"",
+      "cases[5].code: must be a string",
+      "cases[5].issue: \"7\" is not a positive integer",
+      "cases[5].params: must be an object",
+      "cases[5].files: must be an array",
+      "cases[5].map: must be a string"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "result: valid with rev 5 fields",
+    "kind": "result",
+    "input": {
+      "version": 1,
+      "caseId": "login",
+      "runId": "20261130T100000Z",
+      "verdict": "PASS",
+      "startedAt": "2026-11-30T10:00:00Z",
+      "finishedAt": "2026-11-30T17:00:05.250+07:00",
+      "env": "dev",
+      "versions": {
+        "api": "1.2.3"
+      },
+      "params": {
+        "user": "a",
+        "retries": 2,
+        "fresh": true
+      },
+      "checks": [
+        {
+          "group": "auth",
+          "label": "POST /login",
+          "status": "info",
+          "kind": "step",
+          "step": "login",
+          "at": "api",
+          "target": {
+            "type": "http",
+            "name": "POST /login"
+          },
+          "params": {
+            "user": "a"
+          },
+          "evidence": {
+            "artifact": "responses",
+            "pointer": "/0"
+          }
+        },
+        {
+          "group": "auth",
+          "label": "returns 200",
+          "status": "pass",
+          "kind": "expect",
+          "step": "login",
+          "expected": "200",
+          "actual": "200",
+          "detail": "ok"
+        }
+      ],
+      "artifacts": [
+        {
+          "label": "responses",
+          "path": "e2e/runs/login/responses"
+        }
+      ],
+      "message": "done"
+    },
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "name": "result: not an object",
+    "kind": "result",
+    "input": "x",
+    "errors": [
+      "$: must be an object"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "result: every field wrong",
+    "kind": "result",
+    "input": {
+      "version": "1",
+      "caseId": "",
+      "runId": null,
+      "verdict": "OK",
+      "startedAt": "yesterday",
+      "finishedAt": "2026-13-01T00:00:00Z",
+      "env": 1,
+      "message": 2,
+      "versions": {
+        "api": 1
+      },
+      "params": {
+        "a": [
+          1
+        ]
+      },
+      "checks": [
+        1,
+        {
+          "label": "",
+          "status": "done",
+          "group": 1,
+          "detail": 2,
+          "at": 3,
+          "kind": "assert",
+          "step": "Bad Step",
+          "target": {
+            "type": "queue",
+            "name": "a\nb"
+          },
+          "params": {
+            "x": null
+          },
+          "evidence": {
+            "pointer": "a"
+          },
+          "expected": 1,
+          "actual": 2
+        }
+      ],
+      "artifacts": [
+        1,
+        {
+          "label": "l"
+        }
+      ]
+    },
+    "errors": [
+      "version: must be 1",
+      "caseId: must be a non-empty string",
+      "runId: required",
+      "verdict: \"OK\" is not one of PASS|FAIL|ERROR|BLOCKED",
+      "startedAt: \"yesterday\" is not an RFC3339 timestamp",
+      "finishedAt: \"2026-13-01T00:00:00Z\" is not an RFC3339 timestamp",
+      "env: must be a string",
+      "message: must be a string",
+      "versions.api: must be a string",
+      "params.a: must be a string, number or boolean",
+      "checks[0]: must be an object",
+      "checks[1].group: must be a string",
+      "checks[1].detail: must be a string",
+      "checks[1].at: must be a string",
+      "checks[1].kind: \"assert\" is not one of precondition|step|expect",
+      "checks[1].step: \"Bad Step\" must match ^[a-z0-9][a-z0-9._-]{0,47}$",
+      "checks[1].target.type: \"queue\" is not one of http|db|log|file|ui|cli|process|other",
+      "checks[1].target.name: must be a single line",
+      "checks[1].params.x: must be a string, number or boolean",
+      "checks[1].evidence.pointer: \"a\" must be empty or start with \"/\"",
+      "checks[1].evidence.artifact: required",
+      "checks[1].expected: must be a string",
+      "checks[1].actual: must be a string",
+      "checks[1].label: must be a non-empty string",
+      "checks[1].status: \"done\" is not one of pass|fail|skip|blocked|info",
+      "artifacts[0]: must be an object",
+      "artifacts[1].path: required"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "result: containers of the wrong type",
+    "kind": "result",
+    "input": {
+      "version": 1,
+      "caseId": "a",
+      "runId": "r",
+      "verdict": "BLOCKED",
+      "startedAt": "2026-11-30T10:00:00Z",
+      "finishedAt": "2026-11-30T10:00:01Z",
+      "versions": [],
+      "params": "x",
+      "artifacts": "x",
+      "checks": [
+        {
+          "label": "l",
+          "status": "blocked",
+          "target": {
+            "type": "cli",
+            "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+          },
+          "evidence": "x",
+          "params": 3
+        }
+      ]
+    },
+    "errors": [
+      "versions: must be an object",
+      "params: must be an object",
+      "checks[0].target.name: longer than 200 characters",
+      "checks[0].params: must be an object",
+      "checks[0].evidence: must be an object",
+      "artifacts: must be an array"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "result: checks is required",
+    "kind": "result",
+    "input": {
+      "version": 1,
+      "caseId": "a",
+      "runId": "r",
+      "verdict": "ERROR",
+      "startedAt": "2026-11-30T10:00:00Z",
+      "finishedAt": "2026-11-30T10:00:01Z"
+    },
+    "errors": [
+      "checks: must be an array"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "history: one valid, two invalid",
+    "kind": "history",
+    "input": {
+      "version": 1,
+      "runs": [
+        {
+          "version": 1,
+          "caseId": "login",
+          "runId": "20261130T100000Z",
+          "verdict": "PASS",
+          "startedAt": "2026-11-30T10:00:00Z",
+          "finishedAt": "2026-11-30T17:00:05.250+07:00",
+          "env": "dev",
+          "versions": {
+            "api": "1.2.3"
+          },
+          "params": {
+            "user": "a",
+            "retries": 2,
+            "fresh": true
+          },
+          "checks": [
+            {
+              "group": "auth",
+              "label": "POST /login",
+              "status": "info",
+              "kind": "step",
+              "step": "login",
+              "at": "api",
+              "target": {
+                "type": "http",
+                "name": "POST /login"
+              },
+              "params": {
+                "user": "a"
+              },
+              "evidence": {
+                "artifact": "responses",
+                "pointer": "/0"
+              }
+            },
+            {
+              "group": "auth",
+              "label": "returns 200",
+              "status": "pass",
+              "kind": "expect",
+              "step": "login",
+              "expected": "200",
+              "actual": "200",
+              "detail": "ok"
+            }
+          ],
+          "artifacts": [
+            {
+              "label": "responses",
+              "path": "e2e/runs/login/responses"
+            }
+          ],
+          "message": "done"
+        },
+        {
+          "version": 1
+        },
+        7
+      ]
+    },
+    "errors": [
+      "runs[1].caseId: required; runs[1].runId: required; runs[1].verdict: required; runs[1].startedAt: required; runs[1].finishedAt: required; runs[1].checks: must be an array",
+      "runs[2]: must be an object"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "history: envelope",
+    "kind": "history",
+    "input": {
+      "runs": {}
+    },
+    "errors": [
+      "version: must be 1",
+      "runs: must be an array"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "history: not an object",
+    "kind": "history",
+    "input": null,
+    "errors": [
+      "$: must be an object"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "map: valid with defaults",
+    "kind": "map",
+    "input": "version = 1\n[[group]]\nid = \"back\"\nlabel = \"Backend\"\n[[node]]\nid = \"api\"\nlabel = \"API\\nserver\"\ngroup = \"back\"\nshape = \"gate\"\nsource = \"src/api.rs\"\n[[node]]\nid = \"db\"\nlabel = \"DB\"\n[[edge]]\nfrom = \"api\"\nto = \"db\"\nlabel = \"\"\n",
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "name": "map: unknown keys warn",
+    "kind": "map",
+    "input": "version = 1\ndirection = \"TB\"\nextra = true\n[[group]]\nid = \"g\"\nlabel = \"G\"\ntint = \"red\"\n[[node]]\nid = \"a\"\nlabel = \"A\"\ncolor = \"red\"\n[[edge]]\nfrom = \"a\"\nto = \"a\"\nweight = 2\n",
+    "errors": [],
+    "warnings": [
+      "unknown key \"extra\"",
+      "group[0]: unknown key \"tint\"",
+      "nodes[0]: unknown key \"color\"",
+      "edges[0]: unknown key \"weight\""
+    ]
+  },
+  {
+    "name": "map: every rule",
+    "kind": "map",
+    "input": "version = 2\ndirection = \"UP\"\nextra = true\n[[group]]\nid = \"G 1\"\nlabel = \"\"\n[[group]]\nid = \"g\"\nlabel = \"a\\nb\\nc\\nd\"\n[[node]]\nid = \"n1\"\nlabel = \"N\"\ngroup = \"nope\"\nshape = \"circle\"\nsource = \"a\\nb\"\n[[node]]\nid = \"n1\"\n[[edge]]\nfrom = \"n1\"\nto = \"zz\"\nkind = \"maybe\"\nlabel = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n[[edge]]\nfrom = 3\n",
+    "errors": [
+      "version: must be 1",
+      "direction: \"UP\" is not one of LR|TB",
+      "group[0].id: \"G 1\" must match ^[a-z0-9][a-z0-9._-]{0,47}$",
+      "group[0].label: must not be empty",
+      "group[1].label: more than 3 lines",
+      "nodes[0].group: unknown group \"nope\"",
+      "nodes[0].shape: \"circle\" is not one of box|gate|store|actor",
+      "nodes[0].source: must be a single line",
+      "nodes[1].id: duplicate \"n1\"",
+      "nodes[1].label: required",
+      "edges[0].to: unknown node \"zz\"",
+      "edges[0].label: line 1 is longer than 60 characters",
+      "edges[0].kind: \"maybe\" is not one of flow|reply|refused",
+      "edges[1].from: must be a string",
+      "edges[1].to: required"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "map: tables of the wrong type",
+    "kind": "map",
+    "input": "version = 1\ngroup = \"x\"\nnode = [1]\n",
+    "errors": [
+      "group: must be an array of tables",
+      "nodes[0]: must be a table"
+    ],
+    "warnings": []
+  },
+  {
+    "name": "refs: steps, evidence labels, failed precondition",
+    "kind": "refs",
+    "input": {
+      "version": 1,
+      "caseId": "login",
+      "runId": "20261130T100000Z",
+      "verdict": "PASS",
+      "startedAt": "2026-11-30T10:00:00Z",
+      "finishedAt": "2026-11-30T17:00:05.250+07:00",
+      "env": "dev",
+      "versions": {
+        "api": "1.2.3"
+      },
+      "params": {
+        "user": "a",
+        "retries": 2,
+        "fresh": true
+      },
+      "checks": [
+        {
+          "label": "a",
+          "status": "pass",
+          "kind": "step",
+          "step": "s1"
+        },
+        {
+          "label": "b",
+          "status": "pass",
+          "kind": "step",
+          "step": "s1"
+        },
+        {
+          "label": "c",
+          "status": "fail",
+          "kind": "precondition"
+        },
+        {
+          "label": "d",
+          "status": "pass",
+          "kind": "expect",
+          "step": "s9",
+          "evidence": {
+            "artifact": "missing"
+          }
+        },
+        {
+          "label": "e",
+          "status": "pass",
+          "step": "s1",
+          "evidence": {
+            "artifact": "responses"
+          }
+        }
+      ],
+      "artifacts": [
+        {
+          "label": "responses",
+          "path": "e2e/runs/login/responses"
+        }
+      ],
+      "message": "done"
+    },
+    "errors": [
+      "result: checks[1].step: \"s1\" is already declared by checks[0]",
+      "result: checks[3].step: \"s9\" is not a declared step",
+      "result: checks[3].evidence.artifact: \"missing\" is not an artifact label"
+    ],
+    "warnings": [
+      "result: checks[2]: a failed precondition is \"blocked\""
+    ]
+  }
+]

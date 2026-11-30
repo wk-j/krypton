@@ -201,7 +201,6 @@ export const EXCLUSIONS: Readonly<Record<string, string>> = {
   polly: 'Requires Krypton worker lanes and peer messaging',
   debby: 'Requires Krypton worker lanes and peer messaging',
   salty: 'Requires Krypton worker lanes and peer messaging',
-  e2e: 'Requires Krypton prepared contracts and test runtime',
   rails: 'Requires Krypton architecture-check runtime',
   ticket: 'Krypton shared ticket storage',
   'dispatch-github-issue': 'Requires Krypton lane spawning',
@@ -209,10 +208,37 @@ export const EXCLUSIONS: Readonly<Record<string, string>> = {
   unqueue: 'Krypton prompt queue',
 };
 
+/**
+ * Built-ins that kwf runs itself instead of printing as instructions (spec 407).
+ * `args` is the subcommand grammar; `kwf e2e` is the entry point.
+ */
+export const RUNTIMES: readonly WorkflowMetadata[] = [
+  {
+    name: 'e2e',
+    summary: 'Set up, run and track end-to-end tests (Krypton E2E Adapter Contract v1)',
+    args: '[status [<case>] | run <case|all> [k=v…] [--fresh] | rerun | cancel | check [--result <path>] | init [<hint>] | case <issue> | report <case|runId>]',
+    prerequisites: ['Project root as the working directory (or --root)', 'git and gh for commit marks and issue links (optional)'],
+    effects: ['runs-project-commands', 'local-writes'],
+    adaptations: [
+      'Runs with this shell\'s environment; no login shell is spawned.',
+      'kwf e2e check replaces the e2e_adapter_check tool.',
+      'No explorer page (open): read runs with status <case> or a valence report.',
+    ],
+  },
+];
+
+export function findRuntime(name: string): WorkflowMetadata | undefined {
+  const normalized = name.startsWith('#') ? name.slice(1) : name;
+  return RUNTIMES.find((entry) => entry.name === normalized);
+}
+
 export function findWorkflow(name: string): Workflow {
   const normalized = name.startsWith('#') ? name.slice(1) : name;
   const workflow = WORKFLOWS.find((entry) => entry.name === normalized);
   if (workflow) return workflow;
+  if (findRuntime(normalized)) {
+    throw new CliError('UNSUPPORTED_WORKFLOW', `${normalized} is a runtime, not an instruction: run kwf ${normalized} <subcommand> (kwf show ${normalized})`);
+  }
   const reason = Object.prototype.hasOwnProperty.call(EXCLUSIONS, normalized) ? EXCLUSIONS[normalized] : undefined;
   throw new CliError(reason ? 'UNSUPPORTED_WORKFLOW' : 'UNKNOWN_WORKFLOW',
     reason ? `${normalized}: ${reason}` : `Unknown workflow ${JSON.stringify(normalized)}. Run kwf list.`);
