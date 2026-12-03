@@ -365,6 +365,7 @@ export class CommandScope implements SearchScope {
       label: 'Toggle Workspace Footer',
       category: 'Workspace',
       icon: 'panel-bottom',
+      keybinding: 'Leader Shift+B',
       execute: () => this.workspaceFooter?.toggleVisible(),
     });
     this.register({

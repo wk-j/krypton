@@ -78,6 +78,7 @@ export interface WorkspacesConfig {
   resize_step_large: number;
   move_step_large: number;
   scroll?: WorkspacesScrollConfig;
+  status_bar?: boolean; // show the workspace status bar at startup; Leader Shift+B toggles (spec 409)
 }
 
 export interface SoundConfig {

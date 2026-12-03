@@ -1,0 +1,28 @@
+# Full gate: isolated recipe execution AND real-artifact smoke checks.
+# Prerequisites: Python >=3.11; make/Cargo/Node/npm; macOS sandbox-exec or Linux bwrap.
+# Never run destructive recipes without the runner's OS isolation.
+#   attest validate
+#   attest blueprint apply
+#   attest run start --blueprint makefile --title "Makefile outcome verification" --json
+#   attest exec --run <id> --item <key> --actor ai-agent \
+#     --artifact .attest/reports/<key>.evidence.json --json
+# Repeat exec for all nine keys, then: attest gate --run <id> --json
+# Reports contain failures/errors for blocked inputs; record unavailable inputs
+# with attest block, never pass/na/waive merely to obtain a green gate.
+#
+# Real artifacts: set KRYPTON_ATTEST_ARTIFACTS to the producer's manifest path.
+# See docs/0408-makefile-attestation.md for schema and provenance requirements.
+# Producer fingerprint/digests:
+#   python3 scripts/verify-makefile.py fingerprint --asset <produced-path>
+# Browser extraction requires an executable browse bridge on PATH, or
+# KRYPTON_BROWSER_COMMAND='["/absolute/path/to/bridge"]' accepting browse execute
+# JSON on stdin via its trailing "-" argument. Embedded-only tools are not executables.
+# Recipe-only work: use an explicitly titled ad hoc run; it is NOT the full gate.
+version: 1
+project:
+  slug: krypton
+  name: Krypton
+  type: other
+blueprint:
+  slug: makefile
+  file: .attest/makefile.json

@@ -30,6 +30,12 @@
   pointer-events: none;
 }
 
+/* Spec 409: the root's `display: flex` above outranks the UA `[hidden]` rule,
+   so `WorkspaceFooter.setVisible(false)` needs its own rule to take effect. */
+.krypton-workspace-footer[hidden] {
+  display: none;
+}
+
 .krypton-workspace-footer__left,
 .krypton-workspace-footer__center,
 .krypton-workspace-footer__right,

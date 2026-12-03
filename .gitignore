@@ -42,3 +42,7 @@ Thumbs.db
 .empryo
 docs/prototypes/harness-anatomy
 __pycache__
+
+# Local Makefile verification evidence and artifact inventory
+.attest/reports/
+.attest/artifacts.json

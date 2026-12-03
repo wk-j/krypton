@@ -145,9 +145,13 @@ async function main(): Promise<void> {
     bus,
   });
   workspaceFooter.start();
+  // spec 409: `[workspaces] status_bar` sets startup visibility, before the
+  // first window so the first layout already reserves the right height.
+  workspaceFooter.applyConfig(config?.workspaces?.status_bar ?? true);
   inputRouter.setWorkspaceFooter(workspaceFooter);
   commandScope.setWorkspaceFooter(workspaceFooter);
-  // Keyboard overlay (spec 271) docks above the footer rail, or the screen edge when hidden.
+  // Keyboard overlay (spec 271) docks above the footer rail, or the screen edge
+  // when hidden; layouts reserve the rail's height only while it shows (spec 409).
   compositor.setWorkspaceFooterVisible(workspaceFooter.isVisible);
   workspaceFooter.onVisibleChange((visible) => compositor.setWorkspaceFooterVisible(visible));
 
@@ -222,6 +226,8 @@ async function main(): Promise<void> {
     if (newConfig.music) {
       musicPlayer.applyConfig(newConfig.music);
     }
+    // spec 409: acts only when `status_bar` itself changed.
+    workspaceFooter.applyConfig(newConfig.workspaces?.status_bar ?? true);
     backendLink.setIntervalSecs(newConfig.xenon?.probe_interval_secs ?? 60);
     // `[xenon].enabled` / `base_url` are read per-probe in Rust, so one probe
     // now is all a hot-reload needs to reflect a config change in the footer.

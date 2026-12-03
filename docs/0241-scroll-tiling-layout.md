@@ -101,7 +101,7 @@ Compositor owns one `ScrollState` per live window set (reset on workspace switch
 
 ### Layout algorithm (`src/scroll-layout.ts`)
 
-Usable viewport: `vw - 2*gap` wide, `vh - FOOTER_HEIGHT - 2*gap` tall (same inset as Grid). `gap` is the user's `[workspaces] gap` (`Compositor.windowGap`, clamped 0–64) — Scroll spends it three ways: the workspace edge inset, the space between columns, and the space between stacked windows inside a column. Changing it and running **Reload Config** re-tiles the strip immediately (`relayoutAfterConfig()`); no Scroll-specific gap knob in v1.
+Usable viewport: `vw - 2*gap` wide, `vh - footerReserve - 2*gap` tall (same inset as Grid; `footerReserve` is 28 while the workspace footer shows, 0 while it is hidden — spec 409). `gap` is the user's `[workspaces] gap` (`Compositor.windowGap`, clamped 0–64) — Scroll spends it three ways: the workspace edge inset, the space between columns, and the space between stacked windows inside a column. Changing it and running **Reload Config** re-tiles the strip immediately (`relayoutAfterConfig()`); no Scroll-specific gap knob in v1.
 
 **Pack.** Left-to-right: `pixelW = clamp(proportion * usableW, MIN_COL_PX, usableW)`; `stripX` accumulates `pixelW + gap`. Each window stores a height proportion of usableH (default `default_window_height`, shipped `1` = fill). Requested `px = proportion * usableH`. The stack is **vertically centered** in the column: if it plus gaps fits, leftover space is split evenly above and below; if it overflows, scale all heights in that column so they fit (leftover 0, so centering is a no-op). A column of all-`1` windows therefore still splits equally — same as v1.
 

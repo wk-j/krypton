@@ -31,6 +31,8 @@ export class WorkspaceFooter {
   private mode: Mode = Mode.Normal;
   private density: WorkspaceFooterDensity = 'compact';
   private visible = true;
+  /** Last `[workspaces] status_bar` value applied; null before the first. */
+  private configuredVisible: boolean | null = null;
   private root: HTMLElement;
   private leftEl: HTMLElement;
   private centerEl: HTMLElement;
@@ -218,6 +220,15 @@ export class WorkspaceFooter {
 
   toggleVisible(): void {
     this.setVisible(!this.visible);
+  }
+
+  /** Apply `[workspaces] status_bar` at startup and on reload (spec 409). After
+   *  the first call it acts only when the configured value changes, so a
+   *  runtime `Leader Shift+B` toggle survives unrelated reloads. */
+  applyConfig(statusBar: boolean): void {
+    if (statusBar === this.configuredVisible) return;
+    this.configuredVisible = statusBar;
+    this.setVisible(statusBar);
   }
 
   toggleDensity(): void {

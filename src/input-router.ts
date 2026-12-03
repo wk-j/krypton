@@ -1022,9 +1022,14 @@ export class InputRouter {
         }
         break;
 
-      // b — open file manager (browse)
+      // b — open file manager (browse) / B — show/hide the workspace status bar (spec 409)
       case 'b':
-        this.compositor.openFileManager().then(() => this.toNormal());
+        if (e.shiftKey) {
+          this.workspaceFooter?.toggleVisible();
+          this.toNormal();
+        } else {
+          this.compositor.openFileManager().then(() => this.toNormal());
+        }
         break;
 
       // u — open vault viewer

@@ -126,6 +126,8 @@ const COMPOSITOR_KEYS: KeyEntry[] = [
     { key: 'M', label: 'Music Dashboard', icon: 'eighth-notes', effect: 'important' },
     { key: 'P', label: 'Profiler HUD', icon: 'gauge', effect: 'important' },
     { key: 'K', label: 'Keyboard Overlay', icon: 'keyboard', effect: 'important' },
+    // spec 409. Shift-only: bare `b` is File Manager.
+    { key: 'B', label: 'Status Bar', icon: 'panel-bottom' },
     { key: 'H', label: 'Hint Mode', icon: 'mouse-pointer-click', effect: 'important' },
     // spec 213. Shift-only: bare `x` is Close Window, listed under Windows.
     { key: 'X', label: 'Probe Backend Link', icon: 'satellite-dish', effect: 'important' },

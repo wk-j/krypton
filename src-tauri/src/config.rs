@@ -151,6 +151,10 @@ pub struct WorkspacesConfig {
     pub resize_step_large: u32,
     pub move_step_large: u32,
     pub scroll: ScrollLayoutConfig,
+    /// Show the workspace status bar at startup. Leader `Shift+B` toggles it
+    /// at runtime (not persisted); Reload Config applies it only when this
+    /// value changes (spec 409).
+    pub status_bar: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1193,6 +1197,7 @@ impl Default for WorkspacesConfig {
             resize_step_large: 100,
             move_step_large: 100,
             scroll: ScrollLayoutConfig::default(),
+            status_bar: true,
         }
     }
 }
@@ -1423,6 +1428,15 @@ min_confidence = 0.65
     fn sanitize_drops_path_chars() {
         assert_eq!(sanitize_theme_name("Foo/Bar.toml"), "foobartoml");
         assert_eq!(sanitize_theme_name("Legacy-Radiance"), "legacy-radiance");
+    }
+
+    #[test]
+    fn workspaces_status_bar_defaults_on_and_parses_false() {
+        let cfg: KryptonConfig = toml::from_str("[workspaces]\ngap = 6\n").unwrap();
+        assert!(cfg.workspaces.status_bar);
+        let cfg: KryptonConfig = toml::from_str("[workspaces]\nstatus_bar = false\n").unwrap();
+        assert!(!cfg.workspaces.status_bar);
+        assert_eq!(cfg.workspaces.gap, 6);
     }
 
     #[test]

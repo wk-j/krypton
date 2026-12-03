@@ -547,7 +547,7 @@ export class Compositor {
   private keyboardOverlay: import('./keyboard-overlay').KeyboardOverlay | null = null;
   private keyboardOverlayLoading: Promise<import('./keyboard-overlay').KeyboardOverlay> | null = null;
   private keyboardOverlayConfig: KeyboardOverlayConfig | null = null;
-  private keyboardOverlayFooterVisible = true;
+  private workspaceFooterVisible = true;
 
   /** Active inline AI overlay (at most one) */
   private inlineAI: InlineAIOverlay | null = null;
@@ -3277,7 +3277,7 @@ export class Compositor {
       x: 0,
       y: 0,
       width: window.innerWidth,
-      height: window.innerHeight - Compositor.FOOTER_HEIGHT,
+      height: window.innerHeight - this.footerReserve,
     };
     this.applyBounds(win);
   }
@@ -5626,11 +5626,31 @@ export class Compositor {
   }
 
   /** Workspace footer visibility, so the keyboard overlay docks and the fire
-   *  burns above the rail or the screen edge (spec 391). */
+   *  burns above the rail or the screen edge (spec 391), and windows tile
+   *  into the rail's height while it is hidden (spec 409). */
   setWorkspaceFooterVisible(visible: boolean): void {
-    this.keyboardOverlayFooterVisible = visible;
+    if (visible === this.workspaceFooterVisible) return;
+    this.workspaceFooterVisible = visible;
     this.keyboardOverlay?.setFooterVisible(visible);
-    this.fire.setFloor(visible ? Compositor.FOOTER_HEIGHT : 0);
+    this.fire.setFloor(this.footerReserve);
+    if (this.windows.size === 0) return;
+    // A maximized window (outside Wheel, whose relayout owns maximize) is
+    // not tiled by relayout(); re-apply its full-workspace bounds instead.
+    if (this.maximizedWindowId && this.layoutMode !== LayoutMode.Wheel) {
+      this.applyRestoredMaximize(this.maximizedWindowId);
+      this.fitAll();
+      return;
+    }
+    const snapshots = this.snapshotBounds();
+    this.relayout();
+    this.fitAll();
+    this.animateRelayout(snapshots);
+  }
+
+  /** Bottom space layouts reserve for the workspace footer: its height while
+   *  shown, nothing while hidden (spec 409). */
+  private get footerReserve(): number {
+    return this.workspaceFooterVisible ? Compositor.FOOTER_HEIGHT : 0;
   }
 
   /** Apply `[keyboard_overlay]` at startup and on reload. `enabled` only changes
@@ -5653,7 +5673,7 @@ export class Compositor {
           () => this.getFocusedSessionId(),
           this.keyboardOverlayConfig ?? DEFAULT_KEYBOARD_OVERLAY_CONFIG,
         );
-        overlay.setFooterVisible(this.keyboardOverlayFooterVisible);
+        overlay.setFooterVisible(this.workspaceFooterVisible);
         this.keyboardOverlay = overlay;
         return overlay;
       },
@@ -6413,13 +6433,13 @@ export class Compositor {
       this.wheelRail?.setBounds(null);
 
       // Expand to fill the workspace area: full width, but full height MINUS the
-      // fixed bottom footer rail — otherwise the maximized window overlaps the
-      // workspace status bar. Mirrors the reservation grid layouts make (see
-      // relayoutGrid's `vh - FOOTER_HEIGHT`).
+      // fixed bottom footer rail while it is shown — otherwise the maximized
+      // window overlaps the workspace status bar. Mirrors the reservation grid
+      // layouts make (see relayoutGrid's `vh - footerReserve`).
       const vw = window.innerWidth;
       const vh = window.innerHeight;
 
-      win.bounds = { x: 0, y: 0, width: vw, height: vh - Compositor.FOOTER_HEIGHT };
+      win.bounds = { x: 0, y: 0, width: vw, height: vh - this.footerReserve };
       this.applyBounds(win);
       await this.nextFrame();
       this.fitWindow(this.focusedWindowId);
@@ -7696,7 +7716,7 @@ export class Compositor {
     if (this.layoutMode === LayoutMode.Stage) {
       const usableH = Math.max(
         1,
-        window.innerHeight - Compositor.FOOTER_HEIGHT - this.windowGap * 2,
+        window.innerHeight - this.footerReserve - this.windowGap * 2,
       );
       if (direction === 'left' || direction === 'right') {
         this.stageState.frame.width += (direction === 'right' ? 1 : -1)
@@ -7743,7 +7763,7 @@ export class Compositor {
     if (this.layoutMode === LayoutMode.Stage) {
       const usableH = Math.max(
         1,
-        window.innerHeight - Compositor.FOOTER_HEIGHT - this.windowGap * 2,
+        window.innerHeight - this.footerReserve - this.windowGap * 2,
       );
       if (direction === 'left' || direction === 'right') {
         this.stageState.frame.x += (direction === 'right' ? 1 : -1)
@@ -7840,8 +7860,8 @@ export class Compositor {
   private static readonly DEFAULT_WIDTH_RATIO = 0.95;
   private static readonly DEFAULT_HEIGHT_RATIO = 0.90;
   /** Height of the fixed bottom workspace footer rail (matches
-   *  .krypton-workspace-footer height in workspace-footer.css). Grid layouts
-   *  reserve this space so windows don't overlap the status bar. */
+   *  .krypton-workspace-footer height in workspace-footer.css). Layouts reserve
+   *  it through `footerReserve`, which is 0 while the footer is hidden. */
   private static readonly FOOTER_HEIGHT = 28;
   /** Trailing delay before a Wheel card redraws its text silhouette after PTY output. */
   private static readonly WHEEL_REFRESH_MS = 1000;
@@ -7889,7 +7909,7 @@ export class Compositor {
           vw,
           vh,
           this.windowGap,
-          Compositor.FOOTER_HEIGHT,
+          this.footerReserve,
           Compositor.FOCUS_MAIN_RATIO,
         );
         win.gridSlot = { col: 0, row: 0, colSpan: 1, rowSpan: 1 };
@@ -7943,7 +7963,7 @@ export class Compositor {
 
     const gap = this.windowGap;
     const totalW = vw - gap * 2;
-    const totalH = vh - gap * 2 - Compositor.FOOTER_HEIGHT;
+    const totalH = vh - gap * 2 - this.footerReserve;
     const offsetX = gap;
     const offsetY = gap;
 
@@ -7980,7 +8000,7 @@ export class Compositor {
       vw,
       vh,
       gap,
-      Compositor.FOOTER_HEIGHT,
+      this.footerReserve,
       Compositor.FOCUS_MAIN_RATIO,
     );
     const stackW = frame.stack.width;
@@ -8272,7 +8292,7 @@ export class Compositor {
         window.innerWidth,
         window.innerHeight,
         this.windowGap,
-        Compositor.FOOTER_HEIGHT,
+        this.footerReserve,
       );
       this.stageFrameInitialized = true;
     }
@@ -8311,7 +8331,7 @@ export class Compositor {
         vw,
         vh,
         this.windowGap,
-        Compositor.FOOTER_HEIGHT,
+        this.footerReserve,
       );
       this.stageFrameInitialized = true;
     }
@@ -8326,7 +8346,7 @@ export class Compositor {
       viewportWidth: vw,
       viewportHeight: vh,
       gap: this.windowGap,
-      footerHeight: Compositor.FOOTER_HEIGHT,
+      footerHeight: this.footerReserve,
     });
     this.stageState.frame = result.frame;
 
@@ -8447,7 +8467,7 @@ export class Compositor {
       window.innerWidth,
       window.innerHeight,
       this.windowGap,
-      Compositor.FOOTER_HEIGHT,
+      this.footerReserve,
     );
     this.stageState.order = syncStageOrder([], this.windowIds, this.focusedWindowId);
     this.relayout();
@@ -8516,7 +8536,7 @@ export class Compositor {
   /** Every window shares the main frame; only the focused one is visible. */
   private relayoutWheel(vw: number, vh: number): void {
     const rail = this.ensureWheelRail();
-    const frame = computeWheelFrame(vw, vh, this.windowGap, Compositor.FOOTER_HEIGHT);
+    const frame = computeWheelFrame(vw, vh, this.windowGap, this.footerReserve);
     const maximizedId = this.maximizedWindowId && this.windows.has(this.maximizedWindowId)
       ? this.maximizedWindowId
       : null;
@@ -8524,7 +8544,7 @@ export class Compositor {
     for (const win of this.windows.values()) {
       win.gridSlot = { col: 1, row: row++, colSpan: 1, rowSpan: 1 };
       win.bounds = win.id === maximizedId
-        ? { x: 0, y: 0, width: vw, height: vh - Compositor.FOOTER_HEIGHT }
+        ? { x: 0, y: 0, width: vw, height: vh - this.footerReserve }
         : { ...frame.main };
       this.applyBounds(win);
     }
@@ -8736,7 +8756,7 @@ export class Compositor {
       this.scrollConfig.defaultWindowHeight,
     );
     const gap = this.windowGap;
-    const { usableW, usableH } = usableViewport(vw, vh, gap, Compositor.FOOTER_HEIGHT);
+    const { usableW, usableH } = usableViewport(vw, vh, gap, this.footerReserve);
     const packed = packColumns(
       this.scrollState.columns,
       usableW,
@@ -8844,7 +8864,7 @@ export class Compositor {
       window.innerWidth,
       window.innerHeight,
       this.windowGap,
-      Compositor.FOOTER_HEIGHT,
+      this.footerReserve,
     );
     if (direction === 'up' || direction === 'down') {
       const delta = this.stepSize / usableH;

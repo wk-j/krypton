@@ -515,6 +515,8 @@ resize_step = 20             # pixels per arrow key press in resize mode; also t
 move_step = 20               # pixels per arrow key press in move mode
 resize_step_large = 100      # pixels per Shift+Arrow in resize mode
 move_step_large = 100        # pixels per Shift+Arrow in move mode
+status_bar = true            # show the workspace status bar at startup; Leader Shift+B
+                             # toggles at runtime (not persisted). Windows use its 28px while hidden
 
 # Scroll layout (spec 241). Only used when default_layout = "scroll"
 # or after Leader f cycles into Scroll.
@@ -1195,6 +1197,7 @@ Built-in extensions (system-level, not user-configurable): Java Resource Monitor
 | `[workspaces]` | `move_step` | int | `20` | Pixels per arrow key press in move mode |
 | `[workspaces]` | `resize_step_large` | int | `100` | Pixels per Shift+Arrow in resize mode |
 | `[workspaces]` | `move_step_large` | int | `100` | Pixels per Shift+Arrow in move mode |
+| `[workspaces]` | `status_bar` | bool | `true` | Show the workspace status bar at startup. `Leader Shift+B` (palette **Toggle Workspace Footer**) shows/hides it at runtime; the toggle is not persisted. While hidden, every layout and a maximized window use its 28px, and its exceptions (attention, program status, Rails and backend-link faults) are not shown. **Reload Config** applies it only when the value changes, so a runtime toggle survives unrelated reloads. See [spec 409](./0409-hide-workspace-status-bar.md) |
 
 ---
 

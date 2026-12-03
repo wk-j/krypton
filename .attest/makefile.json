@@ -1,0 +1,123 @@
+{
+  "slug": "makefile",
+  "name": "Makefile outcome verification",
+  "items": [
+    {
+      "key": "cargo-paths",
+      "stage": "recipe-behavior",
+      "severity": "blocker",
+      "title": "Install selects the actual Cargo output for supported configurations",
+      "agentInstruction": "Detect wrong/stale artifact selection across Cargo environment/configuration, spaces and explicit native target layouts using a tiny real Cargo build and isolated Make execution. Missing metadata must not destroy an existing installation. Fixture results are not production build evidence.",
+      "mode": "auto",
+      "command": "python3 scripts/verify-makefile.py cargo-paths --report .attest/reports/cargo-paths.xml",
+      "requireExec": true,
+      "reports": [{"format": "junit", "path": ".attest/reports/cargo-paths.xml"}],
+      "assertions": [{"metric": "tests.total", "op": ">", "value": 0}, {"metric": "tests.failed", "op": "==", "value": 0}],
+      "watchPaths": ["Makefile", "scripts/*makefile*.py", ".cargo/**", "src-tauri/.cargo/**", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock"]
+    },
+    {
+      "key": "install-roundtrip",
+      "stage": "recipe-behavior",
+      "severity": "blocker",
+      "title": "Install and repeated upgrades deliver the intended bytes and permissions",
+      "agentInstruction": "Detect stale or misplaced app/CLI output by executing real install recipes with distinct fixture generations, paths containing spaces, and pre-existing installations. Assert installed hashes, resource trees, permissions and unrelated-file preservation, not echoed command text.",
+      "mode": "auto",
+      "command": "python3 scripts/verify-makefile.py install-roundtrip --report .attest/reports/install-roundtrip.xml",
+      "requireExec": true,
+      "reports": [{"format": "junit", "path": ".attest/reports/install-roundtrip.xml"}],
+      "assertions": [{"metric": "tests.total", "op": ">", "value": 0}, {"metric": "tests.failed", "op": "==", "value": 0}],
+      "watchPaths": ["Makefile", "scripts/*makefile*.py"]
+    },
+    {
+      "key": "install-failures",
+      "stage": "recipe-behavior",
+      "severity": "blocker",
+      "title": "Failed prerequisites and missing inputs preserve the old installation",
+      "agentInstruction": "Detect destructive failed upgrades: inject app/extension failures and each missing replacement artifact, then compare the seeded old installation. Copy/install I/O failure must stop downstream steps. Do not weaken these requirements to match current rm-before-copy behavior.",
+      "mode": "auto",
+      "command": "python3 scripts/verify-makefile.py install-failures --report .attest/reports/install-failures.xml",
+      "requireExec": true,
+      "reports": [{"format": "junit", "path": ".attest/reports/install-failures.xml"}],
+      "assertions": [{"metric": "tests.total", "op": ">", "value": 0}, {"metric": "tests.failed", "op": "==", "value": 0}],
+      "watchPaths": ["Makefile", "scripts/*makefile*.py"]
+    },
+    {
+      "key": "deletion-boundaries",
+      "stage": "recipe-behavior",
+      "severity": "blocker",
+      "title": "Build cleanup, uninstall and clean preserve unrelated filesystem state",
+      "agentInstruction": "Detect over-broad deletion with real filesystem operations and canaries, including unrelated DMGs, neighboring bundles/target directories, source, lockfiles, dependencies and unrelated CLI files. Repeat uninstall/clean to exercise absent state. OS isolation is mandatory.",
+      "mode": "auto",
+      "command": "python3 scripts/verify-makefile.py deletion-boundaries --report .attest/reports/deletion-boundaries.xml",
+      "requireExec": true,
+      "reports": [{"format": "junit", "path": ".attest/reports/deletion-boundaries.xml"}],
+      "assertions": [{"metric": "tests.total", "op": ">", "value": 0}, {"metric": "tests.failed", "op": "==", "value": 0}],
+      "watchPaths": ["Makefile", "scripts/*makefile*.py"]
+    },
+    {
+      "key": "parallel-and-phony",
+      "stage": "recipe-behavior",
+      "severity": "blocker",
+      "title": "Parallel installs consume completed producers despite target-name files",
+      "agentInstruction": "Detect races and accidentally skipped public targets using make -j4, explicit producer barriers, distinct generations and existing target-name paths (the extension project is a directory). Assert resulting content and completion dependencies, not a total ordering of independent producers.",
+      "mode": "auto",
+      "command": "python3 scripts/verify-makefile.py parallel-and-phony --report .attest/reports/parallel-and-phony.xml",
+      "requireExec": true,
+      "reports": [{"format": "junit", "path": ".attest/reports/parallel-and-phony.xml"}],
+      "assertions": [{"metric": "tests.total", "op": ">", "value": 0}, {"metric": "tests.failed", "op": "==", "value": 0}],
+      "watchPaths": ["Makefile", "scripts/*makefile*.py"]
+    },
+    {
+      "key": "failure-propagation",
+      "stage": "recipe-behavior",
+      "severity": "blocker",
+      "title": "Producer failures cannot be masked or followed by dependent side effects",
+      "agentInstruction": "Detect ignored errors across dev/build/extension/remote-runtime/install-kwf, including npm ci, pack and global install. Assert nonzero Make status, preserved installed content and absence of dependent effects. A remote-runtime success echo without its binary is a failure. Unknown fixture commands must fail closed.",
+      "mode": "auto",
+      "command": "python3 scripts/verify-makefile.py failure-propagation --report .attest/reports/failure-propagation.xml",
+      "requireExec": true,
+      "reports": [{"format": "junit", "path": ".attest/reports/failure-propagation.xml"}],
+      "assertions": [{"metric": "tests.total", "op": ">", "value": 0}, {"metric": "tests.failed", "op": "==", "value": 0}],
+      "watchPaths": ["Makefile", "scripts/*makefile*.py", "extension/package.json", "workflows-cli/package.json"]
+    },
+    {
+      "key": "native-artifacts",
+      "stage": "artifact-smoke",
+      "severity": "blocker",
+      "title": "Real installed native artifacts have valid resources and executable protocols",
+      "agentInstruction": "Detect missing/wrong-architecture packaged helpers, broken executable modes/signatures, stale-source artifacts, loader errors and bridge framing corruption. Validate trusted producer provenance, install real copies with builders disabled, run bounded actual CLI/protocol smoke. Missing real artifacts or isolation is blocked, never passed from fixture evidence.",
+      "mode": "auto",
+      "command": "python3 scripts/verify-makefile.py native-artifacts --report .attest/reports/native-artifacts.xml",
+      "requireExec": true,
+      "reports": [{"format": "junit", "path": ".attest/reports/native-artifacts.xml"}],
+      "assertions": [{"metric": "tests.total", "op": ">", "value": 0}, {"metric": "tests.failed", "op": "==", "value": 0}],
+      "watchPaths": ["Makefile", "scripts/*makefile*.py", "scripts/stage-remote-runtime.sh", "src/**", "src-tauri/src/**", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json", "src-tauri/remote-runtime/**", "src-tauri/remote-protocol/**", "package.json", "package-lock.json", ".cargo/**", "src-tauri/.cargo/**"]
+    },
+    {
+      "key": "workflow-package",
+      "stage": "artifact-smoke",
+      "severity": "blocker",
+      "title": "The real workflow tarball installs and runs without the source checkout",
+      "agentInstruction": "Detect missing bin files, undeclared runtime dependencies, wrong versions and unusable package metadata by installing the actual prepacked artifact offline into a private npm prefix, then executing kwf version/list/show. Missing tarball or producing-build evidence is blocked; never build production packages inside this verifier.",
+      "mode": "auto",
+      "command": "python3 scripts/verify-makefile.py workflow-package --report .attest/reports/workflow-package.xml",
+      "requireExec": true,
+      "reports": [{"format": "junit", "path": ".attest/reports/workflow-package.xml"}],
+      "assertions": [{"metric": "tests.total", "op": ">", "value": 0}, {"metric": "tests.failed", "op": "==", "value": 0}],
+      "watchPaths": ["Makefile", "scripts/*makefile*.py", "workflows-cli/src/**", "workflows-cli/package.json", "workflows-cli/package-lock.json", "workflows-cli/vite.config.ts", "src/workflows/**", "src/acp/verb-compose.ts"]
+    },
+    {
+      "key": "extension-artifact",
+      "stage": "artifact-smoke",
+      "severity": "blocker",
+      "title": "The actual extension bundle extracts expected article content in a browser",
+      "agentInstruction": "Detect absent/broken bundles, missing extraction globals, null/URL-only fallback and external runtime imports using the real generated IIFE in a fresh network-restricted browser fixture. Assert actual title and distinctive article paragraphs. Close only the created page. Missing browser or artifact provenance is blocked, not replaced by a fake DOM or syntax check.",
+      "mode": "auto",
+      "command": "python3 scripts/verify-makefile.py extension-artifact --report .attest/reports/extension-artifact.xml",
+      "requireExec": true,
+      "reports": [{"format": "junit", "path": ".attest/reports/extension-artifact.xml"}],
+      "assertions": [{"metric": "tests.total", "op": ">", "value": 0}, {"metric": "tests.failed", "op": "==", "value": 0}],
+      "watchPaths": ["Makefile", "scripts/*makefile*.py", "extension/*.js", "extension/*.css", "extension/*.html", "extension/manifest.json", "extension/package.json", "extension/package-lock.json"]
+    }
+  ]
+}

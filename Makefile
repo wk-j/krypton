@@ -3,8 +3,12 @@
 APP_NAME := Krypton
 # Honour CARGO_TARGET_DIR and build.target-dir instead of assuming src-tauri/target.
 TARGET_DIR := $(shell cargo metadata --format-version 1 --no-deps --manifest-path src-tauri/Cargo.toml | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-# Recursive so a missing target directory only fails targets that need it.
-RELEASE_DIR = $(or $(TARGET_DIR),$(error could not detect the Cargo target directory))/release
+# Resolve once, only for targets that consume release output. Explicit Cargo
+# targets fail closed rather than silently selecting stale host artifacts.
+ifneq ($(filter build install remote-runtime,$(MAKECMDGOALS)),)
+DETECTED_RELEASE_DIR := $(shell python3 scripts/makefile_cargo.py "$(TARGET_DIR)")
+endif
+RELEASE_DIR = $(or $(DETECTED_RELEASE_DIR),$(error could not detect the Cargo release directory))
 BUNDLE_PATH = $(RELEASE_DIR)/bundle/macos/$(APP_NAME).app
 INSTALL_DIR := /Applications
 CLI_NAME := kryptonctl
@@ -13,8 +17,6 @@ BRIDGE_NAME := krypton-bridge
 BRIDGE_PATH = $(RELEASE_DIR)/$(BRIDGE_NAME)
 REMOTE_RUNTIME_PATH = $(RELEASE_DIR)/krypton-remote
 CLI_INSTALL_DIR ?= $(HOME)/.local/bin
-KWF_VERSION = $(shell node -p "require('./workflows-cli/package.json').version")
-KWF_TARBALL = workflows-cli/krypton-workflows-$(KWF_VERSION).tgz
 
 # Start development server with hot-reload
 dev:
@@ -46,14 +48,24 @@ remote-runtime:
 # Install the standalone workflow CLI (requires Node >=22.12; no app build).
 install-kwf:
 	cd workflows-cli && npm ci && npm pack
-	npm install --global "./$(KWF_TARBALL)"
+	@version="$$(node -p "require('./workflows-cli/package.json').version")" && \
+	  npm install --global "./workflows-cli/krypton-workflows-$$version.tgz"
 	@echo "Installed kwf. Run 'kwf list' to see available workflows."
 
 # Build and install to /Applications
 install: build extension
+	@test -d "$(BUNDLE_PATH)" || { echo "Missing app bundle: $(BUNDLE_PATH)" >&2; exit 1; }
+	@for input in "$(CLI_PATH)" "$(BRIDGE_PATH)"; do \
+	  test -f "$$input" || { echo "Missing install input: $$input" >&2; exit 1; }; \
+	done
 	@echo "Installing $(APP_NAME).app to $(INSTALL_DIR)..."
-	@rm -rf "$(INSTALL_DIR)/$(APP_NAME).app"
-	@cp -R "$(BUNDLE_PATH)" "$(INSTALL_DIR)/$(APP_NAME).app"
+	@set -eu; \
+	  stage="$$(mktemp -d "$(INSTALL_DIR)/.$(APP_NAME).XXXXXX")"; \
+	  trap 'rm -rf "$$stage"' 0; \
+	  trap 'exit 1' 1 2 15; \
+	  cp -R "$(BUNDLE_PATH)" "$$stage/$(APP_NAME).app"; \
+	  rm -rf "$(INSTALL_DIR)/$(APP_NAME).app"; \
+	  mv "$$stage/$(APP_NAME).app" "$(INSTALL_DIR)/$(APP_NAME).app"
 	@echo "Installed to $(INSTALL_DIR)/$(APP_NAME).app"
 	@echo "Installing $(CLI_NAME) to $(CLI_INSTALL_DIR)..."
 	@mkdir -p "$(CLI_INSTALL_DIR)"

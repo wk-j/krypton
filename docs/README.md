@@ -50,6 +50,8 @@ Listed by spec number. Older specs remain in this directory.
 | 405 | [Git AI Commit Message and Key Hints](./0405-git-ai-commit-message-and-key-hints.md) |
 | 406 | [Portable Workflow CLI](./0406-portable-workflow-cli.md) |
 | 407 | [kwf E2E Runtime](./0407-kwf-e2e-runtime.md) |
+| 408 | [Makefile Attestation](./0408-makefile-attestation.md) |
+| 409 | [Hide Workspace Status Bar](./0409-hide-workspace-status-bar.md) |
 
 ## ADRs (31)
 
