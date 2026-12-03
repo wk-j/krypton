@@ -1,7 +1,7 @@
 ---
 name: Krypton Console
-version: 2.4.7
-description: Skeuomorphic instrument faceplate — brushed graphite (aluminium in the light scheme) with engraved labels, recessed display wells, raised keys and lit lamps, over a transparent desktop
+version: 2.5.0
+description: Skeuomorphic instrument faceplate — brushed graphite (aluminium in the light scheme) with engraved labels, recessed display wells, flat keys and lit lamps, over a transparent desktop
 appliesTo: "Every surface in the Tauri webview and the live-assist webview. Materials: src/styles/materials.css (--mat-*)."
 colors:
   primary: "#ffb000"       # silk: engraved label fill, --mat-silk (light: #6e4700)
@@ -102,7 +102,7 @@ inline on `<html>`, beats the sheet, and the composed gradients re-resolve with 
 | `--mat-well-depth/wall/lip`, `--mat-well-shadow` | Inner top shadow, 1px wall, light lip under the bottom edge |
 | `--mat-groove-lo/hi` | An etched line: dark cut plus the light edge below it |
 | `--mat-key`, `--mat-key-hover`, `--mat-key-down` | Key faces: resting, hovered, held or latched |
-| `--mat-key-edge`, `--mat-key-raise`, `--mat-key-sunk` | Key outline, raised stack, pressed stack |
+| `--mat-key-edge`, `--mat-key-raise`, `--mat-key-sunk` | Key outline, rest stack (`none`: keys are flat), pressed stack |
 | `--mat-engrave`, `--mat-print` | Text cut into the plate; legend printed on a key |
 | `--mat-silk`, `--mat-lit`, `--mat-lit-glow` | Amber label fill; lit legend (colour only, no glow); `--mat-lit-glow` is kept for one effect only, the composer bloom's one-shot afterimage flash |
 | `--mat-lens-off/on`, `--mat-lens-glow`, `--mat-glint` | Amber LED unlit / lit, its glow, the specular glint every lens starts from |
@@ -136,10 +136,11 @@ comment.
 - **Screen.** The display a window or lane exists to show: `background: var(--mat-screen)` with the
   well's inset depth drawn inside the existing box, so the terminal cell grid never shrinks.
 - **Key.** One line, `min-height` 28px (24px in dense rows), `border: 1px solid var(--mat-key-edge)`,
-  `border-radius: 8px`, `background: var(--mat-key)`, `box-shadow: var(--mat-key-raise)`, ink legend
+  `border-radius: 8px`, `background: var(--mat-key)` (one flat colour, no gradient),
+  `box-shadow: var(--mat-key-raise)` (`none`: a key is flat at rest, no raise or highlight), ink legend
   with `text-shadow: var(--mat-print)`. Hover: `--mat-key-hover`. Held (`:active`) or latched
   (`aria-pressed="true"`, `--active`): `--mat-key-down` + `--mat-key-sunk`, legend `--mat-lit` with no
-  glow. Running action: latched and backlit cyan (`#6dd0ff`); done: raised and backlit green
+  glow. Running action: latched and backlit cyan (`#6dd0ff`); done: at rest and backlit green
   (`#a8ffbf`) — the key face is lit, the legend takes the colour without a glow. Every action
   state keeps the neutral `--mat-key-edge` border and material shadow; no state-coloured outline
   or inset frame glow, including running, done, disabled and hover. Keyboard focus remains distinct.
@@ -156,7 +157,7 @@ comment.
   hold markup (tooltips, `aria-label`, input placeholders) keeps the same spelling as plain text.
   Shortcut caps stay recessed at rest, including hint labels, question hotkeys and Live Assist
   header shortcuts (spec 382). This is appearance only: no pressed semantics or 1px translation.
-  Action-button faces retain their normal raised/held states.
+  Action-button faces retain their normal flat/held states.
 - **Selector keys.** Tabs: a recessed channel (a well with 3px padding) of 6px keys, each with a 6px
   LED before its legend. The shown tab is latched down with its LED lit; a count is a small readout
   window on the key.
@@ -475,6 +476,9 @@ selector, and nothing in it bleeds out of that selector.
 
 ## Changelog
 
+- **2.5.0** — Keys are flat: `--mat-key` and `--mat-key-hover` are one solid colour instead of a
+  top-lit gradient, and `--mat-key-raise` is `none` in both schemes, so a button reads as a control
+  by its 1px edge alone. Held and latched keys, key caps and the 1px press are unchanged.
 - **2.4.7** — Restore the approved Backgrounds sidebar / broad-preview hierarchy, Appearance and compact rule below it, and bottom actions aligned with the editor. Remove competing editing modes; the rule owns its target picker and save action. Preserve configured type, real-pane scrolling and full input contents (spec 395).
 - **2.4.6** — Backgrounds fits its actual pane: height-bounded preview, four/two/one-column responsive editor, separate commit/shortcut strips, short-pane scroll fallback, and content-sized hex/percentage fields with native stepper allowance. Configured text size is unchanged (spec 395).
 - **2.4.5** — Backgrounds uses configured standard-size text throughout its manager, with equal-width Library/Preview and Appearance/Event Rules rows, a full-width aspect-correct preview, bounded library scrolling and accessible directional anchor keys (spec 395).

@@ -48,20 +48,23 @@
     --mat-groove-lo: rgba(0, 0, 0, 0.5);
     --mat-groove-hi: rgba(255, 255, 255, 0.045);
 
-    /* Key: raised at rest, sinks 1px while held or latched. */
+    /* Key: a flat face at rest — one solid colour and no raise shadow, so it
+       reads as a control by its 1px edge alone (DESIGN.md 2.5.0). It still
+       sinks 1px while held or latched. The -hi/-lo stops stay declared: the
+       keyboard overlay reads them, and a theme may re-tint them. */
     --mat-key-hi: rgba(76, 80, 90, 0.95);
     --mat-key-mid: rgba(55, 58, 66, 0.95);
     --mat-key-lo: rgba(43, 46, 53, 0.95);
-    --mat-key: linear-gradient(180deg, var(--mat-key-hi) 0%, var(--mat-key-mid) 52%, var(--mat-key-lo) 100%);
+    --mat-key: var(--mat-key-mid);
     --mat-key-hover-hi: rgba(90, 94, 105, 0.95);
     --mat-key-hover-mid: rgba(64, 67, 76, 0.95);
     --mat-key-hover-lo: rgba(50, 53, 61, 0.95);
-    --mat-key-hover: linear-gradient(180deg, var(--mat-key-hover-hi) 0%, var(--mat-key-hover-mid) 52%, var(--mat-key-hover-lo) 100%);
+    --mat-key-hover: var(--mat-key-hover-mid);
     --mat-key-down-hi: rgba(28, 30, 35, 0.95);
     --mat-key-down-lo: rgba(42, 45, 51, 0.95);
     --mat-key-down: linear-gradient(180deg, var(--mat-key-down-hi), var(--mat-key-down-lo));
     --mat-key-edge: rgba(0, 0, 0, 0.72);
-    --mat-key-raise: inset 0 1px 0 rgba(255, 255, 255, 0.15), inset 0 -1px 0 rgba(0, 0, 0, 0.28), 0 1px 0 rgba(0, 0, 0, 0.5), 0 2px 5px rgba(0, 0, 0, 0.38);
+    --mat-key-raise: none;
     --mat-key-sunk: inset 0 2px 4px rgba(0, 0, 0, 0.62), inset 0 0 0 1px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.06);
 
     /* Text: engraved into the plate; printed on a key; amber silk labels and
@@ -102,7 +105,7 @@
 }
 
 /* Light scheme: brushed aluminium. Wells are a darker grey recess with a white
-   lip; keys are white-to-grey with a white top highlight; engraving is a white
+   lip; keys are a flat near-white face (no raise, like the dark scheme); engraving is a white
    highlight under the text. Plates sit at 0.94, the light backdrop floor
    (spec 321). Amber labels cap to #6e4700: 5.2:1 on the plate over a black
    wallpaper, 6.1:1 over white. A backlight does not read on a light plate, so
@@ -134,7 +137,6 @@
     --mat-key-down-hi: rgba(203, 206, 212, 0.97);
     --mat-key-down-lo: rgba(223, 225, 229, 0.97);
     --mat-key-edge: rgba(0, 0, 0, 0.22);
-    --mat-key-raise: inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 -1px 0 rgba(0, 0, 0, 0.06), 0 1px 0 rgba(0, 0, 0, 0.14), 0 2px 4px rgba(0, 0, 0, 0.12);
     --mat-key-sunk: inset 0 2px 3px rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(0, 0, 0, 0.08), 0 1px 0 rgba(255, 255, 255, 0.8);
     --mat-engrave: 0 1px 0 rgba(255, 255, 255, 0.85);
     --mat-print: 0 1px 0 rgba(255, 255, 255, 0.9);
