@@ -168,6 +168,11 @@ export function publishControlEvent(e: {
   `artifact.list` deliberately omits the feedback token — exposing it would let
   any authenticated control client inject a turn via the artifact-feedback
   endpoint; a mirror gets `state`/`size`/`hash` instead.
+- **Spec 411 additions** (additive, API stays 1.x): `lane.transcript` items carry
+  `tool: {kind, subject, status, exitCode} | null`, and the read-only
+  `lane.tool_detail {lane, id}` returns one tool call's command, output (each
+  text clipped to 32 KiB), sections, retained diffs and artifact redaction, or
+  `not_found`.
 
 ### Streaming semantics (client contract)
 

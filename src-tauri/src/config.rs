@@ -46,6 +46,7 @@ pub struct KryptonConfig {
     pub fire: FireConfig,
     pub loopback_server: LoopbackServerConfig,
     pub acp_controller: AcpControllerConfig,
+    pub harness_web: HarnessWebConfig,
     pub music: MusicConfig,
     pub agent: AgentConfig,
     pub inline_ai: InlineAiConfig,
@@ -547,6 +548,22 @@ impl Default for LoopbackServerConfig {
             enabled: true,
             port: 8765,
         }
+    }
+}
+
+/// `[harness_web]` — the Harness Web proxy (spec 410). Krypton starts
+/// `krypton-web` on first use (`Leader W`); it needs `[acp_controller]` enabled.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HarnessWebConfig {
+    /// Loopback port for the page. Defaults to 8767; 0 requests an ephemeral
+    /// port, and a busy nonzero port falls back to one. Load-time only.
+    pub port: u16,
+}
+
+impl Default for HarnessWebConfig {
+    fn default() -> Self {
+        Self { port: 8767 }
     }
 }
 

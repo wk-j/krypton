@@ -13,6 +13,7 @@ pub mod control;
 mod e2e;
 mod e2e_web;
 pub mod git;
+pub mod harness_web;
 pub mod hook_server;
 pub mod hurl;
 mod inline_remote;
@@ -187,9 +188,11 @@ pub fn run() {
         .manage(Arc::new(prompt_history::PromptHistoryStore::new()))
         .manage(Arc::new(e2e::E2eState::default()))
         .manage(Arc::new(rails::RailsState::default()))
+        .manage(Arc::new(harness_web::HarnessWebProcess::default()))
         // MusicEngine is initialized in .setup() because it needs app_handle
         .invoke_handler(tauri::generate_handler![
             commands::spawn_pty,
+            harness_web::harness_web_open,
             backgrounds::background_list,
             backgrounds::background_import,
             backgrounds::background_apply,
@@ -673,6 +676,8 @@ pub fn run() {
                 app.state::<telegram::TelegramService>().shutdown();
                 e2e::shutdown(app.state::<Arc<e2e::E2eState>>().inner());
                 rails::shutdown(app.state::<Arc<rails::RailsState>>().inner());
+                app.state::<Arc<harness_web::HarnessWebProcess>>()
+                    .shutdown();
                 app.state::<Arc<connected_computers::ConnectedComputerManager>>()
                     .shutdown();
                 control.remove_descriptor();

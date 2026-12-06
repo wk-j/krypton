@@ -948,6 +948,14 @@ export class CommandScope implements SearchScope {
       execute: () => c.openHurlClient(),
     });
     this.register({
+      id: 'harness-web.open',
+      label: 'Open Harness Web',
+      category: 'Window',
+      icon: 'globe',
+      keybinding: 'Leader W',
+      execute: () => c.openHarnessWeb(),
+    });
+    this.register({
       id: 'hurl.open-web',
       label: 'Open Hurl Web Client',
       category: 'Window',

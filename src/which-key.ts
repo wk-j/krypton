@@ -137,6 +137,8 @@ const COMPOSITOR_KEYS: KeyEntry[] = [
     { key: 'a', label: 'AI Agent', icon: 'sparkles', effect: 'important' },
     { key: 'Y', label: 'ACP Harness', icon: 'bot', effect: 'important' },
     { key: 'S', label: 'Remote ACP Harness', icon: 'server', effect: 'important' },
+    // spec 410. Shift-only: bare `w` is Close Tab, listed under Tabs / Panes.
+    { key: 'W', label: 'Harness Web', icon: 'globe', effect: 'important' },
     // spec 211. Shift-only: bare `r` is Resize Mode, listed under Windows.
     { key: 'R', label: 'Review Board', icon: 'clipboard-list', effect: 'important' },
   ]),

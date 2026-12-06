@@ -34,6 +34,10 @@ cargo build $cargo_flags --manifest-path src-tauri/Cargo.toml -p krypton-remote
 # development builds can pass an absolute path to Pi lanes.
 # shellcheck disable=SC2086 # An empty flag is intentional for debug builds.
 cargo build $cargo_flags --manifest-path src-tauri/Cargo.toml -p app --bin kryptonctl
+# The Harness Web proxy (spec 410) rides along so Krypton always launches the
+# build that matches it, in development and in the installed app.
+# shellcheck disable=SC2086 # An empty flag is intentional for debug builds.
+cargo build $cargo_flags --manifest-path src-tauri/Cargo.toml -p app --bin krypton-web
 
 # Honour CARGO_TARGET_DIR and build.target-dir instead of assuming src-tauri/target.
 target_dir="$(cargo metadata --format-version 1 --no-deps --manifest-path src-tauri/Cargo.toml | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
@@ -46,4 +50,5 @@ destination_dir="src-tauri/remote-binaries/$host_target"
 mkdir -p "$destination_dir"
 install -m 755 "$source_path" "$destination_dir/krypton-remote"
 install -m 755 "$target_dir/$profile/kryptonctl" "$destination_dir/kryptonctl"
+install -m 755 "$target_dir/$profile/krypton-web" "$destination_dir/krypton-web"
 echo "Staged krypton-remote for $host_target"

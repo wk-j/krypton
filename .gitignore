@@ -6,6 +6,7 @@ dist/
 workflows-cli/*.tgz
 src-tauri/remote-binaries/*/krypton-remote
 src-tauri/remote-binaries/*/kryptonctl
+src-tauri/remote-binaries/*/krypton-web
 
 # Rust build output (src-tauri has its own .gitignore for target/)
 

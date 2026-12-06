@@ -4970,6 +4970,17 @@ export class Compositor {
     view.onClose(() => this.closeContentViewHost(view));
   }
 
+  /** Spec 410: open Harness Web in the OS browser (Krypton starts its proxy on first use). */
+  async openHarnessWeb(): Promise<void> {
+    try {
+      const url = await invoke<string>('harness_web_open');
+      this.showNotification(`harness web · ${url}`);
+    } catch (e) {
+      console.error('[HarnessWeb] failed to open:', e);
+      this.showNotification(`harness web unavailable — ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   /**
    * Open the capability-gated Hurl web client in the OS browser (spec 227).
    */

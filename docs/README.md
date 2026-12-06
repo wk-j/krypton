@@ -52,8 +52,10 @@ Listed by spec number. Older specs remain in this directory.
 | 407 | [kwf E2E Runtime](./0407-kwf-e2e-runtime.md) |
 | 408 | [Makefile Attestation](./0408-makefile-attestation.md) |
 | 409 | [Hide Workspace Status Bar](./0409-hide-workspace-status-bar.md) |
+| 410 | [Harness Web](./0410-harness-web.md) |
+| 411 | [Harness Web v2: Markdown, Permissions, Tool Detail, Lane Controls](./0411-harness-web-v2.md) |
 
-## ADRs (31)
+## ADRs (33)
 
 | # | Decision |
 |---|----------|
@@ -88,6 +90,8 @@ Listed by spec number. Older specs remain in this directory.
 | 29 | [Rails scans every lockfile for known vulnerabilities as a manual check](./adr/0029-rails-scans-changed-lockfiles-for-known-vulnerabilities.md) |
 | 30 | [The console faceplate is Krypton's one in-app visual identity](./adr/0030-console-faceplate-is-the-base-identity.md) |
 | 31 | [The UI reads only canonical lane events; adapters own the ACP wire](./adr/0031-ui-reads-only-canonical-lane-events.md) |
+| 32 | [Harness Web is a React app on its own origin, behind a proxy that holds the control token](./adr/0032-harness-web-is-a-react-app-on-its-own-origin.md) |
+| 33 | [Harness Web may answer permissions, control lanes and render markdown](./adr/0033-harness-web-may-answer-permissions-and-control-lanes.md) |
 
 ## Also
 

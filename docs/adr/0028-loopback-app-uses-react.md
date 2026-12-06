@@ -2,6 +2,7 @@
 
 > Status: accepted
 > Date: 2026-11-05
+> Amended by: [ADR-0032](./0032-harness-web-is-a-react-app-on-its-own-origin.md): Harness Web (`src/web/`) is a third React exception.
 
 ## Context
 
@@ -48,6 +49,6 @@ The "no frontend frameworks" rule now covers the Tauri app frontend only. That i
 
 Applies to: `src/loopback/**`, `tsconfig.json`, `AGENTS.md`
 
-- `react` and `react-dom` are imported only under `src/loopback/` and by `src/pencil-view.ts` (lazy Excalidraw); `src/ui/`, `src/acp/` and the rest of the Tauri frontend stay framework-free.
+- `react` and `react-dom` are imported only under `src/loopback/`, under `src/web/` (Harness Web, ADR-0032) and by `src/pencil-view.ts` (lazy Excalidraw); `src/ui/`, `src/acp/` and the rest of the Tauri frontend stay framework-free.
 - On reader pages React renders nothing into `#lb-main`; the page portals into `#lb-page-root` and only attaches listeners, `hidden`/class toggles and portals into empty slots of the Rust markup.
 - No `dangerouslySetInnerHTML` under `src/loopback/` except Hurl's source view, whose `highlightHurl()` output escapes every source character.

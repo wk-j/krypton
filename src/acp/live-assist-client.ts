@@ -134,25 +134,6 @@ export class LiveAssistClient {
   }
 }
 
-export function streamText(event: LiveAssistStreamEvent): string | null {
-  if (event.kind !== 'message_chunk' && event.kind !== 'user_message_chunk') return null;
-  if (!event.payload || typeof event.payload !== 'object') return null;
-  const text = (event.payload as { text?: unknown }).text;
-  return typeof text === 'string' ? text : null;
-}
-
-export function streamNeedsSnapshot(kind: string): boolean {
-  return kind === 'stop'
-    || kind === 'error'
-    || kind === 'status'
-    || kind === 'permission_request'
-    || kind === 'permission_resolved'
-    || kind === 'lane_opened'
-    || kind === 'lane_closed'
-    || kind === 'lane_session_changed'
-    || kind === 'harness_closed';
-}
-
-export function streamChangesRoster(kind: string): boolean {
-  return kind === 'lane_opened' || kind === 'lane_closed' || kind === 'harness_closed';
-}
+// Spec 410: the stream helpers moved to the Tauri-free `lane-stream.ts`, which
+// the browser-served Harness Web page shares.
+export { streamChangesRoster, streamNeedsSnapshot, streamText } from './lane-stream';

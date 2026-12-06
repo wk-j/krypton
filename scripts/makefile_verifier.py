@@ -70,7 +70,7 @@ def source_fingerprint(root: Path) -> str:
     excluded = {"target", "node_modules", "dist", ".git", "remote-binaries", "gen", "__pycache__"}
     singles = (
         "Makefile", "package.json", "package-lock.json", "index.html", "tsconfig.json",
-        "vite.config.ts", "vite.loopback.config.ts", "rust-toolchain.toml", "rust-toolchain",
+        "vite.config.ts", "vite.loopback.config.ts", "vite.web.config.ts", "rust-toolchain.toml", "rust-toolchain",
         ".npmrc", "scripts/stage-remote-runtime.sh", "scripts/makefile_cargo.py",
     )
     paths = [root / name for name in singles if (root / name).exists()]

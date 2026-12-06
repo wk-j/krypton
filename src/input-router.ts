@@ -926,9 +926,13 @@ export class InputRouter {
         }
         break;
 
-      // w — close active tab (or window if last tab)
+      // w — close active tab (or window if last tab) / W — open Harness Web (spec 410)
       case 'w':
-        this.compositor.closeTab().then(() => this.toNormal());
+        if (e.shiftKey) {
+          this.compositor.openHarnessWeb().then(() => this.toNormal());
+        } else {
+          this.compositor.closeTab().then(() => this.toNormal());
+        }
         break;
 
       // [ — previous tab

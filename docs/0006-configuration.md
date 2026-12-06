@@ -261,6 +261,12 @@ install_native_host = true
 # chrome | chromium | edge | brave | opera | opera-gx  (Opera GX users: ["opera-gx"])
 native_host_browsers = ["chrome"]
 
+# --- Harness Web (spec 410) ---
+# Leader W / palette "Open Harness Web" starts the krypton-web proxy and opens
+# the page in the OS browser. Needs [acp_controller] enabled. Load-time only.
+[harness_web]
+port = 8767   # loopback port for the page; busy → ephemeral; 0 = always ephemeral
+
 # --- Xenon resource server (spec 212) ---
 # Where `#push` publishes harness-generated resources (reviews, analyses,
 # artifacts, docs, attention flags, daily notes, recorded timeline events). Publishing is explicit
@@ -1058,6 +1064,7 @@ browser surface and the hurl/termctrl/acp-wire viewers.
 | `[acp_controller]` | `cors_origins` | string[] | `[]` | Exact browser origins allowed to call the control API directly (CORS). Empty = proxy-only (secure default); never `"*"`. Load-time only. See doc 175 |
 | `[acp_controller]` | `install_native_host` | bool | `true` | Write the Chrome Native Messaging host manifest on launch (zero-config browser extension). Load-time only. See doc 176 |
 | `[acp_controller]` | `native_host_browsers` | string[] | `["chrome"]` | Browsers whose `NativeMessagingHosts` dir gets the manifest: `chrome`/`chromium`/`edge`/`brave`/`opera`/`opera-gx`. Load-time only. See doc 176 |
+| `[harness_web]` | `port` | int | `8767` | Loopback port for the Harness Web page served by `krypton-web` (`Leader W`). Busy → ephemeral fallback; `0` = auto-assign. Needs `[acp_controller] enabled`. Load-time only. See doc 410 |
 | `[xenon]` | `enabled` | bool | `false` | Master switch for publishing to a Xenon resource server. While false, `#push` is inert. See doc 212 |
 | `[xenon]` | `base_url` | string | `""` | Xenon server root, e.g. `https://xenon.example.com`. Empty = unconfigured |
 | `[xenon]` | `project` | string | `""` | Project slug override. Empty derives `<owner>.<repo>` from the git remote, else a path-derived name. Single path segment only |

@@ -1085,6 +1085,21 @@ either proxies server-side (default; bearer token stays off-browser) or calls
 directly when `[acp_controller].cors_origins` lists its exact origin. See
 `docs/0175-harness-web-control-api.md`.
 
+**Harness Web** (spec 410/411, ADR-0032/0033) is the in-tree browser client of that
+API. `Leader W` / palette **Open Harness Web** calls `harness_web_open`
+(`src-tauri/src/harness_web.rs`), which spawns the `krypton-web` proxy
+(`src-tauri/src/bin/krypton-web.rs`) on first use and opens
+`http://127.0.0.1:8767/session/<token>` in the OS browser. The proxy reads the
+control descriptor itself, forwards only the operations in `WEB_OPERATIONS`
+(read and prompt lanes; since spec 411 also tool detail, permission answers,
+model/permission mode, restart and close), and passes the SSE stream through; the page (`src/web/`, React on the loopback kit) authenticates with the
+proxy's own session token, never the control token. Its own origin keeps that
+token out of reach of loopback-app artifacts (ADR-0026). Krypton holds the
+proxy's stdin; when Krypton exits the pipe closes and the proxy exits. The
+binary is staged beside `kryptonctl` in `remote-binaries/<host>/`, and the page
+assets (`dist/web/`) are copied from the embedded frontend to the app cache
+before each spawn.
+
 ### Telegram Harness Controller
 
 `src-tauri/src/telegram.rs` is a privileged remote adapter over that same

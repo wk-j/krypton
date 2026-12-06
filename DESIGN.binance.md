@@ -6,8 +6,9 @@ appliesTo: >
   OS browser — the loopback app (src/loopback/: Home, lane monitor, artifact
   gallery, GenUI component gallery, docs/journal reader, issue analyses, review
   archive, command and MCP tool references, Terminal Control monitor, Hurl web
-  client, project timeline, ACP wire profiler, e2e explorer, bug trail; spec 341) and the
-  self-contained artifact scaffold (src-tauri/resources/artifact-scaffold.html).
+  client, project timeline, ACP wire profiler, e2e explorer, bug trail; spec 341), the
+  self-contained artifact scaffold (src-tauri/resources/artifact-scaffold.html), and
+  Harness Web (src/web/, served by krypton-web on its own origin; spec 410).
 colors:
   primary: "#fcd535"     # the single yellow accent (== accent below)
   bg: "#17191d"          # soft near-black canvas (shared by all loopback surfaces)

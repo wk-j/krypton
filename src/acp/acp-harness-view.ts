@@ -232,6 +232,7 @@ import {
   type HarnessEntry,
 } from './harness-directory';
 import { publishControlEvent, type ControlEventKind } from './control-publish';
+import { toolDetail, toolSummary } from './control-tool-detail';
 import type { ControlCaller, TelegramControlCaller } from './control-types';
 import { parseMentionFanOut } from './mention-parse';
 import {
@@ -2530,7 +2531,16 @@ export class AcpHarnessView implements ContentView {
           permission: item.permission ?? null,
           providerError: item.providerError ?? null,
           telegramProvenance: item.telegramProvenance ?? null,
+          // spec 411: a small summary; the full call is `lane.tool_detail`.
+          tool: toolSummary(item),
         }));
+      case 'lane.tool_detail': {
+        const id = requiredString(params, 'id');
+        const item = lane.transcript.find((entry) => entry.id === id);
+        const detail = item ? toolDetail(item) : null;
+        if (!detail) throw controlError('not_found', `no tool call ${id} in ${lane.displayName}`);
+        return detail;
+      }
       case 'permission.list':
         return lane.pendingPermissions.map((permission) => ({
           requestId: permission.requestId,
