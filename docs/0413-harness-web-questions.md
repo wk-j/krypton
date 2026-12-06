@@ -4,6 +4,7 @@
 > Date: 2026-12-06
 > Milestone: M-harness-web — Harness Web
 > Extends: spec 411, spec 412 · Amends: ADR-0033 (by ADR-0035)
+> Restyled by [spec 414](./0414-harness-web-console-style.md): the prompt is the desktop question row's markup on the command-centre plate, and Skip / Next / Submit are pressable legends on the desktop `ASK` decision row. Flow and keys are unchanged.
 
 ## Problem
 

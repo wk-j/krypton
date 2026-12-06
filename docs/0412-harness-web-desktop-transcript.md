@@ -4,6 +4,7 @@
 > Date: 2026-12-06
 > Milestone: M-harness-web — Harness Web
 > Extends: spec 410, spec 411 · Amends: ADR-0033 (by ADR-0034)
+> Extended by [spec 414](./0414-harness-web-console-style.md): the page shell left the loopback kit too. The page itself is now the `.acp-harness` root, the scroll host is its `.acp-harness__lane-body`, and the rows mount into a `display: contents` box inside it.
 
 ## Problem
 
@@ -15,7 +16,7 @@ The transcript pane in Harness Web mounts the desktop row components themselves:
 
 - **Data:** a new read-only control op, `lane.items`, returns the lane's recent `HarnessTranscriptItem`s through an explicit field allowlist.
 - **Streaming:** the page keeps the spec 208 stream contract it already uses. It takes a snapshot at boundaries, appends chunks to the live row in between, and seals the row on `stop`.
-- **Theme:** a second new op, `app.theme`, gives the page the desktop's resolved theme and font, so rows paint in the user's real colours.
+- **Theme:** a second new op, `app.theme`, gives the page the desktop's resolved theme and font, so rows paint in the user's real colours. Since spec 414 the whole page reads it, so its `[font] family` is every font on the page.
 
 **Phase 0 comes first:** one sanitised `marked` path. The desktop rows' sealed markdown is not sanitised today (see Research). Fixing it is a prerequisite for putting those rows on the web, and it is a security fix for the desktop on its own.
 
@@ -196,7 +197,7 @@ No new keys. `e` (expand all activity) is removed: tool rows draw their output i
     .acp-harness__lane-body    ← rows are direct children, desktop DOM unchanged
 ```
 
-- The page shell (roster, status line, composer, overlays) stays on the loopback kit and `DESIGN.binance.md`.
+- The page shell (roster, status line, composer, overlays) stayed on the loopback kit and `DESIGN.binance.md`; spec 414 moved it to the desktop parts as well.
 - The transcript stage paints in Krypton Console (`DESIGN.md`) from the theme `app.theme` returns. This is the same split the spec 381 gallery uses.
 - Auto-scroll sticks to the bottom unless the user has scrolled up, as today.
 - Desktop hint legends that a row paints (for example the execution hint) are hidden with one rule scoped to `.harness-web__stage`, because the web has no hint mode.

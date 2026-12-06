@@ -2,6 +2,9 @@
 // the desktop harness row components, mounted by `DesktopTranscript` into an
 // `Island` React never reaches into. React keeps only the scroll host, the
 // "following the conversation" stickiness and the empty / truncated notes.
+// Since spec 414 the scroll host is the desktop lane body itself
+// (`.acp-harness__lane-body`), and the island and the rows' container are
+// `display: contents`, so the rows lay out as its children as on the desktop.
 
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
@@ -13,7 +16,6 @@ import { DesktopTranscript } from './desktop-transcript';
 import type { FollowUpPick, LiveIds } from './desktop-transcript';
 import type { FollowUpAction } from '../acp/assist/types';
 import type { QuestionPayload } from '../acp/ask-user-question';
-import type { PermissionContext } from './store';
 
 /** Pixels from the bottom that still count as "following the conversation". */
 const STICK_SLACK = 48;
@@ -91,11 +93,6 @@ export class TranscriptController {
     this.view?.setProjectDir(projectDir);
   }
 
-  /** The prompt's context for a pending permission, read from the shown rows. */
-  permission(requestId: number): PermissionContext | null {
-    return this.view?.permission(requestId) ?? null;
-  }
-
   /** Spec 413: the head question the prompt answers, read from the shown rows. */
   pendingQuestion(): QuestionPayload | null {
     return this.view?.pendingQuestion() ?? null;
@@ -106,7 +103,7 @@ export class TranscriptController {
     this.listener = listener;
   }
 
-  /** Anyone else who reads the shown rows (the permission prompt's context). */
+  /** Anyone else who reads the shown rows (the question prompt). */
   subscribe(listener: () => void): () => void {
     this.subscribers.add(listener);
     return () => this.subscribers.delete(listener);
@@ -159,7 +156,7 @@ export function Transcript({ lane, projectDir, controller }: TranscriptProps): J
   return (
     <div
       ref={scroller}
-      className="harness-web__transcript"
+      className="acp-harness__lane-body"
       role="log"
       aria-label={`${lane} transcript`}
       onScroll={(): void => {
@@ -167,8 +164,8 @@ export function Transcript({ lane, projectDir, controller }: TranscriptProps): J
         if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_SLACK;
       }}
     >
-      {truncated ? <p className="harness-web__more">Older history is in Krypton.</p> : null}
-      {size === 0 ? <p className="harness-web__more">No messages yet.</p> : null}
+      {truncated ? <p className="acp-harness__transcript-empty harness-web__older">Older history is in Krypton</p> : null}
+      {size === 0 ? <p className="acp-harness__transcript-empty">No messages yet</p> : null}
       <Island className="harness-web__stage" mount={mount} deps={[controller, lane]} />
     </div>
   );

@@ -1,291 +1,257 @@
-/* Spec 410 — Harness Web. Tokens and kit components come from the loopback
- * app (DESIGN.binance.md); this sheet only lays out the one page. No left-edge
- * accent rails (ADR-0027); the caret is the only infinite animation. */
-@layer lb.surface {
-  .harness-web {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    height: 100vh;
-    padding: 8px 16px;
-  }
+/* Spec 414 — Harness Web in the desktop harness's own parts (Krypton Console,
+ * DESIGN.md). Every colour, material and type token is the desktop's: the
+ * theme (`app.theme` writes `--krypton-*` / `--agent-*` inline on <html>),
+ * materials.css (`--mat-*`) and the component sheets main.tsx imports. This
+ * sheet lays the one page out and draws only the parts the desktop has no
+ * class for: the filter well, the footer strip, the toast plate, the link
+ * readout and the diff ink. No left-edge accent rails (ADR-0027); the caret is
+ * the only infinite animation. */
 
-  /* Transient notices float over the corner instead of taking a row. */
-  .harness-web__toast { position: fixed; top: 12px; right: 20px; z-index: 20; max-width: min(520px, 60vw); pointer-events: none; }
-  .harness-web__toast .lb-banner {
+/* Declared after the `krypton.*` layers (layers.css is imported first): it
+ * outranks the component sheets it adjusts and stays below unlayered rules
+ * (theme-scheme.css). */
+@layer harness-web;
+
+/* Controls the desktop draws as spans arrive here with UA chrome. Stripped in
+ * the lowest layer, so every component rule above still wins. */
+@layer krypton.reset {
+  button, input, textarea {
     margin: 0;
-    /* --tint is translucent: lay it over the opaque card colour so the transcript does not show through. */
-    background: linear-gradient(var(--tint), var(--tint)), var(--card);
-    box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
-  }
-
-  .harness-web__foot { display: flex; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid var(--border); }
-  .harness-web__foot .lb-hints { flex: 1; margin: 0; padding: 0; border: 0; }
-
-  .harness-web__layout {
-    display: grid;
-    grid-template-columns: 280px minmax(0, 1fr);
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--card);
-  }
-
-  .harness-web__roster { min-height: 0; overflow: auto; padding: 8px; border-right: 1px solid var(--border); }
-  /* Sidebar hidden (`b`): the transcript takes the full width. */
-  .harness-web__layout--wide { grid-template-columns: minmax(0, 1fr); }
-  .harness-web__roster[hidden] { display: none; }
-  .harness-web__roster .lb-roster__item { padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
-  .harness-web__roster .lb-roster__item[aria-selected='true'] { border-color: var(--accent); background: var(--tint); }
-  .harness-web__lane { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .harness-web__lane-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .harness-web__lane-name { flex: 1; overflow: hidden; font: 600 13px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
-  .harness-web__lane-sub { display: flex; gap: 8px; min-width: 0; color: var(--muted); font: 12px var(--mono); white-space: nowrap; }
-  .harness-web__lane-where { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .harness-web__diff-stat { display: inline-flex; gap: 6px; flex: none; font-family: var(--mono); font-variant-numeric: tabular-nums; }
-  .harness-web__diff-add { color: var(--add); }
-  .harness-web__diff-del { color: var(--del); }
-  .harness-web__status .harness-web__diff-stat { font-size: 13px; font-weight: 600; }
-
-  .harness-web__main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .harness-web__main > .lb-empty { margin: auto; }
-
-  .harness-web__status {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border);
-    color: var(--muted);
-    font: 12px var(--mono);
-  }
-  .harness-web__status-name { color: var(--fg); font-weight: 600; font-size: 13px; }
-  .harness-web__attention { color: var(--accent); }
-
-  .harness-web__transcript {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 8px;
-    min-height: 0;
-    overflow: auto;
-    padding: 10px 4px;
-  }
-  .harness-web__more { margin: 0; color: var(--muted); font: 12px var(--mono); }
-
-  .harness-web__label { color: var(--muted); font: 600 11px var(--mono); letter-spacing: .04em; }
-
-  .harness-web__processing {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 14px;
-    color: var(--fg);
-    font: 13px/1.6 var(--mono);
-  }
-
-  .harness-web__composer {
-    display: flex;
-    align-items: flex-end;
-    gap: 10px;
-    padding: 10px 14px;
-    border-top: 1px solid var(--border);
-  }
-  .harness-web__field { position: relative; flex: 1; min-width: 0; display: flex; }
-  .harness-web__enter {
-    position: absolute;
-    right: 22px; /* clear of the textarea's resize grip */
-    bottom: 8px;
-    display: flex;
-    gap: 12px;
-    align-items: baseline;
-    color: var(--muted);
-    font: 11px var(--mono);
-    pointer-events: none;
-  }
-  .harness-web__hint-btn {
     padding: 0;
     border: 0;
+    border-radius: 0;
     background: none;
     color: inherit;
     font: inherit;
-    cursor: pointer;
-    pointer-events: auto;
+    letter-spacing: inherit;
+    text-align: inherit;
+    appearance: none;
   }
-  .harness-web__hint-btn:hover,
-  .harness-web__hint-btn:focus-visible { color: var(--fg); }
-  .harness-web__enter kbd {
-    padding: 1px 5px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    background: var(--code-bg);
-    color: var(--fg);
-    font: inherit;
+  /* A pressable legend reads in its row's case (the composer tools are uppercase). */
+  button { text-transform: inherit; }
+}
+
+@layer harness-web {
+  :root {
+    /* agent.css (which declares it on the desktop) is not loaded here. */
+    --agent-font: var(--krypton-font-family, 'Mononoki Nerd Font Mono', 'JetBrains Mono', monospace);
   }
-  .harness-web__input {
-    flex: 1;
+
+  /* A browser has no desktop behind the page, so the canvas is the theme
+   * background, opaque (the theme's own may carry an alpha meant for the
+   * desktop showing through); the screens and plates draw over it. */
+  html { background: rgb(var(--krypton-bg-rgb, 11, 13, 18)); }
+  #harness-web { height: 100%; }
+  [hidden] { display: none !important; }
+
+  /* Hosts that must add no box: a mounted desktop part, and the transcript
+   * island and rows container inside the lane body. */
+  .harness-web__part,
+  .harness-web__stage,
+  .harness-web__rows { display: contents; }
+
+  /* A row's hint legend names a Krypton key this page does not answer. */
+  .harness-web__stage .krypton-key-hint { display: none; }
+
+  /* ── Rail ──────────────────────────────────────────────────── */
+  /* A little wider than the desktop rail: each key also names its project. */
+  .harness-web.acp-harness--zen { --acp-zen-rail-width: clamp(220px, 18vw, 300px); }
+  .harness-web .acp-harness__rail-entry { width: 100%; cursor: pointer; }
+  .harness-web__rail-diff { flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .harness-web .acp-harness__rail-entry:focus-visible { outline: 1px solid var(--mat-lit); outline-offset: 2px; }
+  .harness-web__where { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+  /* The window footer's add / remove ink (window.css `.krypton-window__diff-*`). */
+  .harness-web__diff-add { color: var(--krypton-ansi-2, #39ff7f); }
+  .harness-web__diff-del { color: var(--krypton-ansi-1, #ff3a5c); }
+
+  /* ── Lane ──────────────────────────────────────────────────── */
+  /* The desktop name opens Session Info; here it does nothing. */
+  .harness-web .acp-harness__lane--active .acp-harness__lane-name { cursor: default; }
+  .harness-web .acp-harness__review-thread-action kbd { font-size: 1em; }
+
+  .harness-web__empty { margin: auto; display: grid; gap: 6px; text-align: center; }
+  .harness-web__older { margin: 0 auto 6px; }
+
+  /* ── Composer ──────────────────────────────────────────────── */
+  /* The draft is a real <textarea> in the draft line's well. */
+  .harness-web textarea.acp-harness__input {
+    display: block;
+    width: 100%;
     min-height: 48px;
     max-height: 40vh;
-    padding: 8px 96px 8px 10px;
     resize: vertical;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg);
-    color: var(--fg);
-    font: 14px/1.6 var(--sans);
+    line-height: inherit;
+    caret-color: var(--mat-lit);
+    outline: none;
   }
-  .harness-web__input--busy { padding-right: 200px; }
-  .harness-web__input:focus { outline: 1px solid var(--accent); outline-offset: 0; }
-  .harness-web__input:disabled { opacity: .6; }
-  .harness-web__actions { display: flex; gap: 8px; }
+  .harness-web textarea.acp-harness__input::placeholder,
+  .harness-web__filter-input::placeholder,
+  .harness-web__question-input::placeholder {
+    color: var(--krypton-ink-3, rgba(var(--krypton-fg-rgb, 216, 232, 216), 0.62));
+  }
+  /* Never dim text with opacity (DESIGN.md "Colour and state"). */
+  .harness-web textarea.acp-harness__input:disabled {
+    color: var(--krypton-ink-3, rgba(var(--krypton-fg-rgb, 216, 232, 216), 0.62));
+    cursor: not-allowed;
+  }
+  /* Controls focus with a lit outline (DESIGN.md "Focus"). */
+  .harness-web .acp-harness__input-line:focus-within,
+  .harness-web__filter:focus-within {
+    outline: 1px solid var(--mat-lit);
+    outline-offset: 1px;
+  }
 
-  /* Spec 411 — the permission prompt and the confirm dialog. */
-  .harness-web__permission {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin: 0 14px 10px;
-    padding: 10px 12px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    background: var(--tint);
+  /* A pressable key legend: its cap reacts like a key face. */
+  .harness-web__hint { cursor: pointer; }
+  .harness-web__hint:hover:not(:disabled) kbd { background: var(--mat-key-hover); }
+  .harness-web__hint:active:not(:disabled) kbd { background: var(--mat-key-down); box-shadow: var(--mat-key-sunk); }
+  .harness-web__hint:focus-visible { outline: 1px solid var(--mat-lit); outline-offset: 2px; }
+  .harness-web__hint:disabled {
+    color: var(--krypton-ink-3, rgba(var(--krypton-fg-rgb, 216, 232, 216), 0.62));
+    cursor: default;
   }
-  .harness-web__permission-head { display: flex; align-items: baseline; gap: 10px; }
-  .harness-web__permission-tool { color: var(--fg); font: 600 13px var(--mono); }
-  .harness-web__permission-subject { color: var(--text); font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
-  .harness-web__permission-args {
-    margin: 0;
-    max-height: 30vh;
-    overflow: auto;
-    color: var(--muted);
-    font: 12px/1.45 var(--mono);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .harness-web__permission .harness-web__actions { justify-content: flex-end; }
 
-  /* Spec 413 — the question prompt: the permission prompt's surface, one list inside it. */
-  .harness-web__question {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin: 0 14px 10px;
-    padding: 10px 12px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    background: var(--tint);
-  }
-  .harness-web__question-head { display: flex; align-items: baseline; gap: 10px; }
-  .harness-web__question-text { flex: 1; color: var(--fg); font: 600 13px/1.5 var(--mono); overflow-wrap: anywhere; }
-  .harness-web__question-failed { color: var(--del); font: 12px var(--mono); }
-  .harness-web__question-detail {
-    max-height: 20vh;
-    overflow: auto;
-    color: var(--text);
-    font: 13px/1.5 var(--mono);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .harness-web__question-options { display: flex; flex-direction: column; overflow: auto; }
-  .harness-web__question-option {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    width: 100%;
-    padding: 5px 8px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: none;
-    color: var(--text);
-    font: 13px/1.5 var(--mono);
-    text-align: left;
-    cursor: pointer;
-  }
-  .harness-web__question-option:hover:not(:disabled) { background: var(--card); }
-  .harness-web__question-option--cursor { border-color: var(--border); background: var(--card); color: var(--fg); }
-  .harness-web__question-option--on .harness-web__question-label { color: var(--accent); }
-  .harness-web__question-option--on .harness-web__question-key { border-color: var(--accent); color: var(--accent); }
-  .harness-web__question-option:disabled { cursor: default; opacity: .6; }
-  .harness-web__question-key {
-    flex: none;
-    min-width: 1.6em;
-    padding: 0 4px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    color: var(--muted);
-    font: 600 11px/1.6 var(--mono);
-    text-align: center;
-  }
-  .harness-web__question-key:empty { visibility: hidden; }
-  .harness-web__question-label { overflow-wrap: anywhere; }
-  .harness-web__question-desc { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-  .harness-web__question-other { display: flex; align-items: center; gap: 10px; }
+  /* ── Question card (the desktop question row, on the command-centre plate) ── */
+  .harness-web__question { max-height: 40vh; overflow-y: auto; padding: 8px 10px 2px; }
+  .harness-web .acp-harness__question-option { width: 100%; cursor: pointer; }
+  .harness-web .acp-harness__question-option:disabled { cursor: default; }
   .harness-web__question-input {
-    flex: 1;
+    flex: 1 1 12ch;
     min-width: 0;
-    padding: 6px 8px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--card);
-    color: var(--fg);
-    font: 13px var(--mono);
+    color: var(--krypton-fg, #d8e8d8);
+    caret-color: var(--mat-lit);
+    outline: none;
   }
-  .harness-web__question-input:focus { outline: none; border-color: var(--accent); }
-  .harness-web__question-problem { color: var(--del); font: 12px var(--mono); }
-  .harness-web__question .harness-web__actions { justify-content: flex-end; }
+  .harness-web__question-problem { color: rgb(var(--krypton-danger-rgb, 255, 58, 92)); font-size: 0.86em; }
+  html[data-theme-scheme='light'] .harness-web__question-problem { color: #b3261e; }
 
-  .harness-web__status .lb-btn { padding: 2px 8px; font: 12px var(--mono); }
-  .harness-web__confirm-body { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
-  .harness-web__confirm-text { margin: 0; color: var(--fg); font-size: 14px; line-height: 1.5; }
-  .harness-web__confirm .harness-web__actions { justify-content: flex-end; }
-
-  @media (max-width: 760px) {
-    .harness-web { padding: 8px; }
-    .harness-web__layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 30vh) minmax(0, 1fr); }
-    .harness-web__roster { border-right: 0; border-bottom: 1px solid var(--border); }
-    .harness-web__layout--wide { grid-template-rows: minmax(0, 1fr); }
+  /* ── Footer: a plate strip continuing the command centre (DESIGN.md
+   *    "Terminal window": no seam, flat `--mat-plate-lo`). With no lane open
+   *    there is no command centre, so it meets the screen with a seam. ── */
+  .harness-web__foot {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 4px 10px 6px;
+    background: var(--mat-brush), var(--mat-plate-lo);
+    color: var(--krypton-ink-3, rgba(var(--krypton-fg-rgb, 216, 232, 216), 0.62));
+    font-size: var(--krypton-chrome-font-size, 11px);
+    letter-spacing: 0.04em;
   }
-}
-
-/* Spec 412 — the desktop transcript rows on this page. They are authored
- * against the app's global reset (src/styles/base.css): border-box, no UA
- * margins or padding. Scoped to the stage, in `lb.reset`, so the production
- * component rules (every `krypton.*` layer ranks above `lb.*`, base.css) win. */
-@layer lb.reset {
-  .harness-web__stage, .harness-web__stage *, .harness-web__stage *::before,
-  .harness-web__stage *::after { margin: 0; padding: 0; box-sizing: border-box; }
-}
-
-/* `harness-shared.css` sizes `.acp-harness` as a lane box with its own
- * scrolling body; here the page's `.harness-web__transcript` scrolls and the
- * stage is as tall as its rows. Same layer, higher specificity (as the spec
- * 381 gallery stage does). */
-@layer krypton.base {
-  .harness-web__stage .acp-harness { height: auto; overflow: visible; }
-  .harness-web__stage .acp-harness__lane-body { flex: none; overflow: visible; padding: 6px 12px 10px; }
-
-  /* src/styles/kbd.css styles bare `kbd`, which would restyle the page's own
-   * key caps: the cap rule is scoped to the stage. Keep in step with kbd.css. */
-  .harness-web__stage kbd {
-    display: inline-block;
-    padding: 0 4px;
-    border: 1px solid var(--mat-key-edge);
-    border-radius: 4px;
-    background: var(--mat-key-down);
-    box-shadow: var(--mat-key-sunk);
-    color: var(--mat-lit);
-    font: inherit;
-    font-size: 0.92em;
-    font-style: normal;
-    line-height: 1.1;
-    letter-spacing: normal;
-    text-transform: none;
-    text-shadow: var(--mat-print);
+  .harness-web__foot--seam {
+    border-top: 1px solid var(--mat-key-edge);
+    box-shadow: inset 0 1px 0 var(--mat-bevel-hi);
+  }
+  .harness-web__foot-hints {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* No hint mode on the web: a row's hint legend has no key to answer it. */
-  .harness-web__stage .krypton-key-hint { display: none; }
+
+  /* A readout window with its lamp (DESIGN.md "Readouts", "Lamps"), the
+   * composer-mode recipe with the state colour picked by tone. */
+  .harness-web__readout {
+    --x-rgb: var(--krypton-warning-rgb, 232, 197, 71);
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 7px;
+    border-radius: var(--krypton-border-radius, 8px);
+    background: var(--mat-well);
+    box-shadow: var(--mat-well-shadow);
+    color: var(--krypton-ink-2, rgba(var(--krypton-fg-rgb, 216, 232, 216), 0.72));
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .harness-web__readout::before,
+  .harness-web__notice::before {
+    content: '';
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, var(--mat-glint) 0 12%, rgb(var(--x-rgb)) 45%, rgba(var(--x-rgb), 0.55) 100%);
+    box-shadow: 0 0 4px rgba(var(--x-rgb), 0.9), 0 0 10px rgba(var(--x-rgb), 0.4);
+  }
+  .harness-web__readout--ok { --x-rgb: var(--krypton-success-rgb, 57, 255, 127); }
+  .harness-web__readout--fault { --x-rgb: var(--krypton-danger-rgb, 255, 58, 92); }
+
+  /* ── Toast: a floating plate (DESIGN.md "Parts": plate, edge, bevel, one
+   *    cast), its lens amber for news, green for done, fault for an error. ── */
+  .harness-web__toast {
+    position: absolute;
+    top: 12px;
+    right: 16px;
+    z-index: 90;
+    display: grid;
+    justify-items: end;
+    gap: 8px;
+    max-width: min(520px, 60vw);
+    pointer-events: none;
+  }
+  .harness-web__notice {
+    --x-rgb: var(--krypton-warning-rgb, 232, 197, 71);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border: 1px solid var(--mat-key-edge);
+    border-radius: var(--krypton-border-radius, 8px);
+    background: var(--mat-brush), var(--mat-plate);
+    box-shadow: inset 0 1px 0 var(--mat-bevel-hi), var(--mat-cast);
+    color: var(--krypton-fg, #d8e8d8);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .harness-web__notice--ok { --x-rgb: var(--krypton-success-rgb, 57, 255, 127); }
+  .harness-web__notice--error { --x-rgb: var(--krypton-danger-rgb, 255, 58, 92); }
+
+  /* ── Pickers: the model picker plate with a filter well under its head ── */
+  .harness-web__picker .acp-harness__model-list { grid-area: 3 / 1; }
+  .harness-web__picker .acp-harness__model-row { cursor: pointer; }
+  .harness-web__picker .harness-web__picker-empty {
+    color: var(--krypton-ink-3, rgba(var(--krypton-fg-rgb, 216, 232, 216), 0.62));
+    cursor: default;
+  }
+  .harness-web__filter {
+    grid-area: 2 / 1;
+    min-width: 0;
+    margin: 0 9px 8px;
+    padding: 4px 10px;
+    border-radius: var(--krypton-border-radius, 8px);
+    background: var(--mat-well);
+    box-shadow: var(--mat-well-shadow);
+  }
+  .harness-web__filter-input {
+    width: 100%;
+    color: var(--krypton-fg, #d8e8d8);
+    caret-color: var(--mat-lit);
+    outline: none;
+  }
+
+  .harness-web__confirm-text { margin: 0 0 16px; color: var(--krypton-fg, #d8e8d8); line-height: 1.5; }
+
+  /* ── Narrow: the rail stacks above the lane (as before spec 414). The command
+   *    centre's seam then spans the full width, not from the rail's edge. ── */
+  @media (max-width: 760px) {
+    .harness-web.acp-harness--zen:not(.acp-harness--left-panel-hidden) .acp-harness__dashboard {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 30vh) minmax(0, 1fr);
+    }
+    .harness-web.acp-harness--zen:not(.acp-harness--left-panel-hidden) .acp-harness__lane-body {
+      box-shadow: var(--mat-well-depth);
+    }
+    .harness-web > .acp-harness__body + .acp-harness__command-center::before { left: 0; }
+    /* The head's chips give way (they clip) before its keys do. */
+    .harness-web .acp-harness__lane-head {
+      grid-template-columns: 2ch max-content max-content minmax(0, 1fr) 0 max-content;
+    }
+  }
 }

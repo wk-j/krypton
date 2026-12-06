@@ -6,11 +6,10 @@ import { DiffStat } from './diff-stat';
 const stat = { repoRoot: '/repo', files: 3, added: 48, removed: 25, truncated: false };
 
 describe('DiffStat', () => {
-  it('renders the spec 220 counts with the file count in the title', () => {
+  it('renders the spec 220 counts in the add / remove ink', () => {
     const html = renderToStaticMarkup(<DiffStat stat={stat} />);
-    expect(html).toContain('>+48<');
-    expect(html).toContain('>-25<');
-    expect(html).toContain('across 3 files');
+    expect(html).toContain('<span class="harness-web__diff-add">+48</span>');
+    expect(html).toContain('<span class="harness-web__diff-del">-25</span>');
   });
 
   it('renders nothing for a clean tree or a Harness without a repo', () => {

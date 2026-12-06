@@ -3,7 +3,7 @@
 > Status: Implemented
 > Date: 2026-12-06
 > Milestone: M-ACP — Harness convergence
-> Extended by: [spec 411](./0411-harness-web-v2.md) (markdown, permissions, tool detail, lane controls; ADR-0033), [spec 412](./0412-harness-web-desktop-transcript.md) (the transcript drawn by the desktop row components; ADR-0034)
+> Extended by: [spec 411](./0411-harness-web-v2.md) (markdown, permissions, tool detail, lane controls; ADR-0033), [spec 412](./0412-harness-web-desktop-transcript.md) (the transcript drawn by the desktop row components; ADR-0034), [spec 414](./0414-harness-web-console-style.md) (the whole page dressed in the desktop harness parts, no loopback-kit styling; ADR-0036)
 
 ## Problem
 
@@ -253,9 +253,12 @@ list already existed); bare `w` still closes the tab.
 
 ### UI Changes
 
-One page, styled per `DESIGN.binance.md` from the loopback kit and
-`src/loopback/styles/base.css`. It has no `AppShell`: the shell links
-loopback-origin surfaces, which are a different origin.
+One page. It was first styled per `DESIGN.binance.md` from the loopback kit;
+since spec 414 it follows `DESIGN.md` and is dressed in the desktop harness's
+own parts and sheets (ADR-0036), in the user's `[font] family`. The parts below
+name what each piece does; spec 414 names its desktop counterpart. It has no
+`AppShell`: the shell links loopback-origin surfaces, which are a different
+origin.
 
 - **Roster** (`.harness-web__roster`, kit `RosterList`). Rows keep `lane.list`
   order, which is already grouped by Harness, and each row names its project

@@ -1,44 +1,34 @@
-// Spec 411 — the oldest pending permission of the selected lane, answered from
-// the browser (`permission.resolve`). Only the oldest is answerable (the control
-// rule); the rest show as a count. `a` / `r` are bound in app.tsx.
+// Spec 411 / 414 — the oldest pending permission of the selected lane,
+// answered from the browser (`permission.resolve`). Only the oldest is
+// answerable (the control rule); the rest show as a count. Since spec 414 it is
+// the desktop's decision row (`PERM` readout and key run) in place of the
+// composer: the tool, subject and arguments are on the pending permission row
+// in the transcript, as on the desktop. `a` / `r` are bound in app.tsx; the
+// legends are also pressable.
 
 import type { JSX } from 'react';
 
-import { Button } from '../loopback/kit/button';
+import { DecisionRow } from './console';
+import type { PendingPermission } from './store';
 
-import type { PendingPermission, PermissionContext } from './store';
-
-export interface PermissionPromptProps {
+export interface PermissionDecisionProps {
   readonly pending: PendingPermission;
-  readonly context: PermissionContext | null;
   readonly waiting: number;
   readonly answering: boolean;
   onAnswer(action: 'accept' | 'reject'): void;
 }
 
-/** Lines of the argument preview shown before it is cut. */
-const PREVIEW_LINES = 12;
-
-function preview(text: string): string {
-  const lines = text.split('\n');
-  return lines.length <= PREVIEW_LINES ? text : `${lines.slice(0, PREVIEW_LINES).join('\n')}\n…`;
-}
-
-export function PermissionPrompt({ pending, context, waiting, answering, onAnswer }: PermissionPromptProps): JSX.Element {
-  const tool = context?.toolName || pending.tool;
+export function PermissionDecision({ pending, waiting, answering, onAnswer }: PermissionDecisionProps): JSX.Element {
   return (
-    <section className="harness-web__permission" aria-label="Permission request">
-      <div className="harness-web__permission-head">
-        <span className="harness-web__label">permission</span>
-        <span className="harness-web__permission-tool">{tool}</span>
-        {waiting > 0 ? <span className="harness-web__more">{`+${waiting} more waiting`}</span> : null}
-      </div>
-      {context?.subject ? <div className="harness-web__permission-subject">{context.subject}</div> : null}
-      {context?.argsPreview ? <pre className="harness-web__permission-args">{preview(context.argsPreview)}</pre> : null}
-      <div className="harness-web__actions">
-        <Button label="Reject" variant="ghost" kbd="r" disabled={answering} onClick={(): void => onAnswer('reject')} />
-        <Button label="Accept" variant="primary" kbd="a" disabled={answering} onClick={(): void => onAnswer('accept')} />
-      </div>
-    </section>
+    <DecisionRow
+      label="perm"
+      name="Permission request"
+      title={pending.tool}
+      hints={[
+        { keys: ['a'], label: 'accept', disabled: answering, run: () => onAnswer('accept') },
+        { keys: ['r'], label: 'reject', disabled: answering, run: () => onAnswer('reject') },
+      ]}
+      note={waiting > 0 ? `+${waiting} waiting` : undefined}
+    />
   );
 }

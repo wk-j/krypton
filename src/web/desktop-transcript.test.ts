@@ -63,14 +63,16 @@ describe('mergeItem', () => {
 });
 
 describe('DesktopTranscript', () => {
-  it('renders a snapshot with the desktop rows inside an .acp-harness stage', () => {
+  it('renders a snapshot with the desktop rows in a display: contents box', () => {
     mount();
     view.replace(reply([
       { id: 'u1', kind: 'user', text: 'hi there' },
       { id: 'a1', kind: 'assistant', text: '**bold** reply' },
     ]));
-    expect(host.querySelector('.acp-harness > .acp-harness__lane-body')).not.toBeNull();
-    expect(host.querySelectorAll('.acp-harness__lane-body > *')).toHaveLength(2);
+    // Spec 414: the page is the `.acp-harness` root and the host sits in its lane
+    // body, so the rows' own container adds no box of its own.
+    expect(host.querySelector('.acp-harness')).toBeNull();
+    expect(host.querySelectorAll('.harness-web__rows > *')).toHaveLength(2);
     expect(host.querySelector('strong')?.textContent).toBe('bold');
     expect(view.size).toBe(2);
   });
@@ -78,7 +80,7 @@ describe('DesktopTranscript', () => {
   it('appends chunks to the live row and seals it when the tail says it is done', () => {
     mount();
     view.replace(reply([{ id: 'a1', kind: 'assistant', text: 'Hel' }], { assistant: 'a1' }));
-    const node = host.querySelector('.acp-harness__lane-body > *');
+    const node = host.querySelector('.harness-web__rows > *');
     expect(node?.classList.contains('acp-harness__msg--streaming')).toBe(true);
     expect(view.appendChunk('assistant', 'lo')).toBe(true);
     expect(view.appendChunk('user', 'x')).toBe(false);
@@ -86,7 +88,7 @@ describe('DesktopTranscript', () => {
     expect(host.textContent).toContain('Hell');
 
     view.mergeTail(reply([{ id: 'a1', kind: 'assistant', text: 'Hello' }]));
-    const sealed = host.querySelector('.acp-harness__lane-body > *');
+    const sealed = host.querySelector('.harness-web__rows > *');
     expect(sealed).toBe(node);
     expect(sealed?.classList.contains('acp-harness__msg--streaming')).toBe(false);
     expect(host.textContent).toContain('Hello');
@@ -98,13 +100,13 @@ describe('DesktopTranscript', () => {
       { id: 'u1', kind: 'user', text: 'one' },
       { id: 'a1', kind: 'assistant', text: 'two' },
     ]));
-    const first = host.querySelector('.acp-harness__lane-body > *');
+    const first = host.querySelector('.harness-web__rows > *');
     const firstHtml = first?.innerHTML;
     view.mergeTail(reply([
       { id: 'a1', kind: 'assistant', text: 'two' },
       { id: 'u2', kind: 'user', text: 'three' },
     ]));
-    const rows = host.querySelectorAll('.acp-harness__lane-body > *');
+    const rows = host.querySelectorAll('.harness-web__rows > *');
     expect(rows).toHaveLength(3);
     expect(rows[0]).toBe(first);
     expect(rows[0].innerHTML).toBe(firstHtml);
@@ -138,7 +140,7 @@ describe('DesktopTranscript', () => {
     const picks: unknown[] = [];
     view = new DesktopTranscript(host, { projectDir: '/repo', onFollowUp: (pick) => picks.push(pick) });
     view.replace(reply([{ id: 'a1', kind: 'assistant', text: 'done' }]));
-    const node = host.querySelector('.acp-harness__lane-body > *');
+    const node = host.querySelector('.harness-web__rows > *');
     expect(host.querySelector('.acp-harness__followups')).toBeNull();
 
     const followUps = [
@@ -146,7 +148,7 @@ describe('DesktopTranscript', () => {
       { followUpKind: 'run' as const, label: 'build', target: 'npm run build', hintLabel: null },
     ];
     view.mergeTail(reply([{ id: 'a1', kind: 'assistant', text: 'done', followUps }]));
-    expect(host.querySelector('.acp-harness__lane-body > *')).toBe(node);
+    expect(host.querySelector('.harness-web__rows > *')).toBe(node);
     expect(host.querySelector('.acp-harness__followups')?.textContent).toContain('Add a GreenMail test');
     expect(view.latestFollowUps()).toHaveLength(2);
 
@@ -173,17 +175,6 @@ describe('DesktopTranscript', () => {
     expect(view.pendingQuestion()).toBeNull();
     view.replace(reply([{ id: 'q1', kind: 'question', text: 'Go?', question: { ...question, decision: 'failed' as const } }]));
     expect(view.pendingQuestion()?.requestId).toBe(3);
-  });
-
-  it('finds the permission row for a pending request', () => {
-    mount();
-    const permission = {
-      id: 7, toolName: 'Bash', toolFamily: 'shell' as const, serverName: null, kind: 'execute', subject: 'rm -rf build',
-      argsPreview: '{}', options: [], decision: 'pending' as never,
-    };
-    view.replace(reply([{ id: 'p1', kind: 'permission', text: 'Bash', permission }]));
-    expect(view.permission(7)?.subject).toBe('rm -rf build');
-    expect(view.permission(8)).toBeNull();
   });
 });
 

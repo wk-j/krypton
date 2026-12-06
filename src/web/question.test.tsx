@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 // Spec 413 — the question prompt: the desktop card's flow, a real input for
-// Other / text answers, and the complete answer handed to `onReply`.
+// Other / text answers, and the complete answer handed to `onReply`. Spec 414:
+// the card is the desktop question row's markup and its keys are the `ASK`
+// decision row's pressable legends.
 
 import { act } from 'react';
 import type { JSX } from 'react';
@@ -9,7 +11,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AskUserQuestion, QuestionPayload } from '../acp/ask-user-question';
-import { QuestionPrompt, useQuestionCard } from './question';
+import { QuestionDecision, QuestionPrompt, useQuestionCard } from './question';
 import type { QuestionCard, QuestionReply } from './question';
 
 let root: Root;
@@ -26,7 +28,12 @@ function payload(questions: AskUserQuestion[], requestId = 7, wire: QuestionPayl
 
 function Harness({ shown }: { shown: QuestionPayload | null }): JSX.Element | null {
   card = useQuestionCard(shown, (requestId, reply) => replies.push([requestId, reply]));
-  return card ? <QuestionPrompt card={card} answering={false} /> : null;
+  return card ? (
+    <>
+      <QuestionPrompt card={card} answering={false} />
+      <QuestionDecision card={card} answering={false} />
+    </>
+  ) : null;
 }
 
 async function show(shown: QuestionPayload | null): Promise<void> {
@@ -41,9 +48,10 @@ function options(): HTMLButtonElement[] {
   return Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]'));
 }
 
+/** A pressable legend on the `ASK` decision row, by its legend text. */
 function button(label: string): HTMLButtonElement | undefined {
-  return Array.from(host.querySelectorAll<HTMLButtonElement>('.harness-web__actions button'))
-    .find((el) => el.textContent?.includes(label));
+  return Array.from(host.querySelectorAll<HTMLButtonElement>('.acp-harness__permission-options button'))
+    .find((el) => el.textContent?.toLowerCase().includes(label.toLowerCase()));
 }
 
 async function type(text: string): Promise<void> {
@@ -80,6 +88,18 @@ afterEach(async () => {
 });
 
 describe('QuestionPrompt', () => {
+  it('draws the desktop question row: lamp head, one well of options with key caps', async () => {
+    await show(payload([where]));
+    const body = host.querySelector('.acp-harness__msg-body.acp-harness__question');
+    expect(body?.getAttribute('data-decision')).toBe('pending');
+    expect(body?.querySelector('.acp-harness__question-subject')?.textContent).toBe('Where should it live?');
+    const first = options()[0];
+    expect(first.className).toBe('acp-harness__question-option acp-harness__question-option--focus');
+    expect(first.querySelector('.acp-harness__question-key')?.textContent).toBe('1');
+    expect(host.querySelector('.acp-harness__composer--permission .acp-harness__composer-meta')?.textContent).toBe('ask');
+    expect(host.innerHTML).not.toContain('lb-');
+  });
+
   it('walks several questions with digits and submits every answer at once', async () => {
     await show(payload([where, ship]));
     expect(host.textContent).toContain('Where should it live?');
@@ -89,7 +109,7 @@ describe('QuestionPrompt', () => {
     await press('2');
     expect(replies).toEqual([]);
     expect(host.textContent).toContain('Ship now?');
-    expect(button('Submit')).toBeDefined();
+    expect(button('submit')?.textContent).toBe('Enter submit');
 
     await press('1');
     expect(replies).toEqual([[7, { kind: 'accept', answers: [['Prototype'], ['Yes']] }]]);
@@ -101,7 +121,7 @@ describe('QuestionPrompt', () => {
     await act(async () => options()[1].click());
     expect(options().map((el) => el.getAttribute('aria-selected'))).toEqual(['true', 'true']);
     await act(async () => options()[0].click());
-    await act(async () => button('Submit')?.click());
+    await act(async () => button('commit')?.click());
     expect(replies).toEqual([[7, { kind: 'accept', answers: [['Prototype']] }]]);
   });
 
@@ -122,22 +142,23 @@ describe('QuestionPrompt', () => {
   it('refuses a number field until it parses, and Esc goes back to the options', async () => {
     const count: AskUserQuestion = { question: 'How many?', options: [], textOnly: true, textKind: 'integer', optional: false };
     await show(payload([count], 9, 'elicitation'));
-    expect(host.querySelector('.harness-web__label')?.textContent).toBe('form');
+    // The desktop labels every decision row `ask`; the row names the form.
+    expect(host.querySelector('[role="group"][aria-label="Form"] .acp-harness__composer-meta')?.textContent).toBe('ask');
     await type('three');
     expect(host.querySelector('.harness-web__question-problem')?.textContent).toBe('Needs a whole number');
-    expect(button('Submit')?.disabled).toBe(true);
+    expect(button('submit')?.disabled).toBe(true);
     await type('3');
-    await act(async () => button('Submit')?.click());
+    await act(async () => button('submit')?.click());
     expect(replies).toEqual([[9, { kind: 'accept', answers: [['3']] }]]);
   });
 
   it('skips from the button, even with the Other field open, and says Decline for a form', async () => {
     await show(payload([where]));
     await press('z');
-    await act(async () => button('Skip')?.click());
+    await act(async () => button('skip')?.click());
     expect(replies).toEqual([[7, { kind: 'skip' }]]);
     await show(payload([where], 8, 'elicitation'));
-    expect(button('Decline')).toBeDefined();
+    expect(button('decline')?.textContent).toBe('x decline');
   });
 
   it('starts over when the request changes', async () => {

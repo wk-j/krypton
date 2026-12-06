@@ -4,19 +4,15 @@
 // follows the control event stream between reads. Spec 411 adds permission
 // answers and lane controls; spec 412 draws the transcript with the desktop
 // harness row components (`lane.items`, `app.theme`); spec 413 answers ask-user
-// questions and form elicitations (`question.answer`).
+// questions and form elicitations (`question.answer`). Spec 414 dresses the
+// page in the desktop harness's own parts (`console.tsx`): one `.acp-harness`
+// root in the Zen shape — lane rail, the lane's head strip and screen, the
+// command-centre plate — with no loopback-kit styling.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 
-import { Chip, Dot, Pill, statusTone } from '../loopback/kit/badge';
-import type { DotState } from '../loopback/kit/badge';
-import { Banner, useBanner } from '../loopback/kit/banner';
-import { Button } from '../loopback/kit/button';
-import { EmptyState } from '../loopback/kit/empty-state';
 import { useKeymap, useLatest } from '../loopback/kit/hooks';
-import { KbdHints } from '../loopback/kit/kbd-hints';
-import { RosterList } from '../loopback/kit/roster';
 import type { KeyBinding } from '../loopback/kit/lib/keymap';
 
 import { streamChangesRoster, streamNeedsSnapshot } from '../acp/lane-stream';
@@ -27,19 +23,20 @@ import type { GalleryThemePayload } from '../loopback/kit/lib/krypton-theme';
 import { op, OperationError, parseStreamEvent, SessionEndedError, streamEvents } from './api';
 import type { SseMessage } from './api';
 import { Composer } from './composer';
-import { DiffStat } from './diff-stat';
+import { asLaneStatus, KeyHintRun, laneStatusLabel, LaneHead, RailEntry, Readout, useSpinnerTicker } from './console';
+import type { WebKeyHint } from './console';
 import { useLaneControls } from './lane-controls';
-import type { PickerKind } from './lane-controls';
-import { PermissionPrompt } from './permission';
-import { QUESTION_DIGITS, QuestionPrompt, useQuestionCard } from './question';
+import type { PickerKind, PickItem } from './lane-controls';
+import { useNotice } from './notice';
+import { PermissionDecision } from './permission';
+import { QUESTION_DIGITS, QuestionDecision, QuestionPrompt, useQuestionCard } from './question';
 import type { QuestionReply } from './question';
 import type { QuestionPayload } from '../acp/ask-user-question';
 import { chunkTarget } from './desktop-transcript';
 import type { FollowUpPick } from './desktop-transcript';
 import { agentLinkOpenAction } from '../acp/harness-markdown';
-import type { SwitcherItem } from '../loopback/kit/switcher';
-import { canSend, coalesce, harnessIds, isBusy, pickLane, projectLabel } from './store';
-import type { LaneRow, PendingPermission, PermissionContext } from './store';
+import { canSend, coalesce, harnessIds, isBusy, pickLane } from './store';
+import type { LaneRow, PendingPermission } from './store';
 import { Transcript, TranscriptController } from './transcript';
 
 type Link = 'connecting' | 'live' | 'reconnecting' | 'ended';
@@ -59,7 +56,8 @@ const LINK_LABEL: Record<Link, string> = {
   ended: 'session ended',
 };
 
-const LINK_TONE = { connecting: 'accent', live: 'add', reconnecting: 'accent', ended: 'del' } as const;
+/** The link readout's lamp: lit green while live, amber while it (re)connects, fault once ended. */
+const LINK_TONE = { connecting: 'warn', live: 'ok', reconnecting: 'warn', ended: 'fault' } as const;
 
 /** Remembered per browser (this origin), like the session token. */
 const SIDEBAR_KEY = 'harness-web.sidebar';
@@ -72,34 +70,34 @@ function sidebarStored(): boolean {
   }
 }
 
-const HINTS: readonly (readonly [string, string])[] = [
-  ['j / k', 'lane'],
-  ['b', 'sidebar'],
-  ['i', 'write'],
-  ['Enter', 'send'],
-  ['Esc', 'leave box'],
-  ['Ctrl+C', 'cancel turn'],
-  ['m / p', 'model / mode'],
-  ['x', 'lane actions'],
-  ['f', 'follow-ups'],
+const HINTS: readonly WebKeyHint[] = [
+  { keys: ['j', 'k'], label: 'lane', keySeparator: ' / ' },
+  { keys: ['b'], label: 'lane rail' },
+  { keys: ['i'], label: 'write' },
+  { keys: ['Enter'], label: 'send' },
+  { keys: ['Esc'], label: 'leave box' },
+  { keys: ['Ctrl+C'], label: 'cancel turn' },
+  { keys: ['m', 'p'], label: 'model / mode', keySeparator: ' / ' },
+  { keys: ['x'], label: 'lane actions' },
+  { keys: ['f'], label: 'follow-ups' },
 ];
 
-const PERMISSION_HINTS: readonly (readonly [string, string])[] = [
-  ['a', 'accept'],
-  ['r', 'reject'],
+const PERMISSION_HINTS: readonly WebKeyHint[] = [
+  { keys: ['a'], label: 'accept' },
+  { keys: ['r'], label: 'reject' },
   ...HINTS,
 ];
 
 /** Spec 413: the card's keys while a question waits; `x` skips instead of lane actions. */
-function questionHints(wire: QuestionPayload['wire']): readonly (readonly [string, string])[] {
+function questionHints(wire: QuestionPayload['wire']): readonly WebKeyHint[] {
   return [
-    ['1–9', 'pick'],
-    ['↑ / ↓', 'move'],
-    ['Space', 'toggle'],
-    ['Enter', 'choose'],
-    ['z', 'other'],
-    ['x', wire === 'elicitation' ? 'decline' : 'skip'],
-    ...HINTS.filter(([key]) => key !== 'x'),
+    { keys: ['1–9'], label: 'pick' },
+    { keys: ['↑', '↓'], label: 'move', keySeparator: ' / ' },
+    { keys: ['Space'], label: 'toggle' },
+    { keys: ['Enter'], label: 'choose' },
+    { keys: ['z'], label: 'other' },
+    { keys: ['x'], label: wire === 'elicitation' ? 'decline' : 'skip' },
+    ...HINTS.filter((hint) => hint.keys[0] !== 'x'),
   ];
 }
 
@@ -109,11 +107,6 @@ const QUIET_RESOLVE_CODES = new Set(['permission_not_found', 'question_not_found
  *  its way (the user was typing) cannot answer a request they have not read. */
 const PERMISSION_ARM_MS = 400;
 
-function laneDot(status: string): DotState {
-  const tone = statusTone(status);
-  return tone === 'muted' ? 'idle' : tone;
-}
-
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const timer = window.setTimeout(resolve, ms);
@@ -122,23 +115,6 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
       resolve();
     }, { once: true });
   });
-}
-
-function LaneItem({ lane, stat }: { lane: LaneRow; stat: WorkingDiffStat | null | undefined }): JSX.Element {
-  return (
-    <div className="harness-web__lane">
-      <div className="harness-web__lane-head">
-        <Dot state={laneDot(lane.status)} title={lane.status} />
-        <span className="harness-web__lane-name">{lane.displayName}</span>
-        {lane.queueDepth > 0 ? <Chip text={`queue ${lane.queueDepth}`} title="Prompts waiting" /> : null}
-        {lane.remote ? <Chip text="remote" muted /> : null}
-      </div>
-      <span className="harness-web__lane-sub">
-        <span className="harness-web__lane-where">{`${lane.status} · ${projectLabel(lane.cwd)}`}</span>
-        <DiffStat stat={stat} />
-      </span>
-    </div>
-  );
 }
 
 export function HarnessWebApp(): JSX.Element {
@@ -152,9 +128,8 @@ export function HarnessWebApp(): JSX.Element {
   const [sidebar, setSidebar] = useState(sidebarStored);
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const [answering, setAnswering] = useState(false);
-  const [context, setContext] = useState<PermissionContext | null>(null);
   const [diffStats, setDiffStats] = useState<ReadonlyMap<string, WorkingDiffStat | null>>(new Map());
-  const banner = useBanner();
+  const { notice, show: notify } = useNotice();
   const composer = useRef<HTMLTextAreaElement>(null);
 
   // Read by async work (coalesced refreshes, the stream handler) that must see
@@ -171,9 +146,9 @@ export function HarnessWebApp(): JSX.Element {
         return;
       }
       const text = error instanceof OperationError ? `${error.code}: ${error.message}` : String(error);
-      banner.show(text, 'error', 6000);
+      notify(text, 'error', 6000);
     },
-    [banner],
+    [notify],
   );
   const reportRef = useLatest(report);
 
@@ -394,11 +369,12 @@ export function HarnessWebApp(): JSX.Element {
       refreshRoster().catch(report);
     },
     report,
-    notify: (text) => banner.show(text, 'ok', 3000),
+    notify: (text) => notify(text, 'ok', 3000),
   });
 
   const lane = lanes.find((row) => row.displayName === selected) ?? null;
   const status = lane?.status ?? '';
+  const laneStatus = asLaneStatus(status);
   const busy = isBusy(status);
   const sendable = lane !== null && link !== 'ended' && canSend(status);
 
@@ -410,22 +386,22 @@ export function HarnessWebApp(): JSX.Element {
     try {
       const reply = await op<{ status: string; queueDepth?: number }>('lane.send', { lane: target, text });
       setDraft('');
-      if (reply.status === 'queued') banner.show(`Queued for ${target} (${reply.queueDepth ?? 1} waiting)`, 'info', 4000);
+      if (reply.status === 'queued') notify(`Queued for ${target} (${reply.queueDepth ?? 1} waiting)`, 'info', 4000);
     } catch (error) {
       report(error);
     } finally {
       setSending(false);
     }
-  }, [draft, sending, banner, report]);
+  }, [draft, sending, notify, report]);
 
   const cancel = useCallback((): boolean => {
     const target = selectedRef.current;
     if (target === null || !isBusy(statusRef.current.get(target) ?? '')) return false;
     op('lane.cancel', { lane: target })
-      .then(() => banner.show(`Cancelled ${target}'s turn`, 'ok', 3000))
+      .then(() => notify(`Cancelled ${target}'s turn`, 'ok', 3000))
       .catch(report);
     return true;
-  }, [banner, report]);
+  }, [notify, report]);
 
   // Spec 323 follow-ups on the web: a prompt is sent to the lane (or pasted into
   // the composer), a URL opens in a new tab, and a command, which this page
@@ -439,12 +415,12 @@ export function HarnessWebApp(): JSX.Element {
     if (action.followUpKind === 'run') {
       const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
       if (!clipboard) {
-        banner.show(`Run it in a terminal: ${action.target}`, 'info', 8000);
+        notify(`Run it in a terminal: ${action.target}`, 'info', 8000);
         return;
       }
       clipboard
         .writeText(action.target)
-        .then(() => banner.show(`Copied — run it in a terminal: ${action.target}`, 'ok', 5000))
+        .then(() => notify(`Copied — run it in a terminal: ${action.target}`, 'ok', 5000))
         .catch(report);
       return;
     }
@@ -456,7 +432,7 @@ export function HarnessWebApp(): JSX.Element {
     if (target === null) return;
     op<{ status: string; queueDepth?: number }>('lane.send', { lane: target, text: action.target })
       .then((reply) => {
-        banner.show(
+        notify(
           reply.status === 'queued' ? `Queued for ${target} (${reply.queueDepth ?? 1} waiting)` : `Sent to ${target}: ${action.label}`,
           reply.status === 'queued' ? 'info' : 'ok',
           4000,
@@ -471,10 +447,9 @@ export function HarnessWebApp(): JSX.Element {
     if (actions.length === 0) return false;
     const verb = { run: 'Copy command', open: 'Open', prompt: 'Send' } as const;
     controls.pick(
-      actions.flatMap((action, index): SwitcherItem[] => {
-        const item: SwitcherItem = {
+      actions.flatMap((action, index): PickItem[] => {
+        const item: PickItem = {
           id: `follow-up-${index}`,
-          kind: 'surface',
           title: `${verb[action.followUpKind]} · ${action.label}`,
           meta: action.target,
           run: () => followUp({ action, paste: false }),
@@ -482,7 +457,7 @@ export function HarnessWebApp(): JSX.Element {
         if (action.followUpKind !== 'prompt') return [item];
         return [item, { ...item, id: `follow-up-${index}-paste`, title: `Paste into prompt · ${action.label}`, run: () => followUp({ action, paste: true }) }];
       }),
-      'Follow-ups from the latest reply…',
+      'follow-ups · latest reply',
     );
     return true;
   };
@@ -523,21 +498,6 @@ export function HarnessWebApp(): JSX.Element {
   // A permission is answered first, as in Krypton.
   const card = useQuestionCard(pending ? null : question, answerQuestion);
   const cardKey = card ? `q${card.payload.requestId}` : null;
-
-  // The prompt's tool/subject/args come from the transcript's permission row,
-  // which may land after `permission.list` does.
-  useEffect(() => {
-    if (pendingId === null) {
-      setContext(null);
-      return undefined;
-    }
-    const read = (): void => {
-      const next = transcript.permission(pendingId);
-      setContext((current) => (current?.id === next?.id && current?.argsPreview === next?.argsPreview ? current : next));
-    };
-    read();
-    return transcript.subscribe(read);
-  }, [pendingId, transcript]);
 
   // A new request takes the keyboard: `a` / `r` do not fire inside the composer,
   // so leaving focus there meant pressing Esc first. Focus moves out only when the
@@ -602,16 +562,33 @@ export function HarnessWebApp(): JSX.Element {
     });
   };
 
+  // The rail's keys (the kit roster's, before spec 414): j / k move the
+  // selection, Enter takes the keyboard to the composer. Registered first, so
+  // the question card's arrows and Enter (newer) win while a question waits.
+  const moveLane = (delta: number): void => {
+    const n = lanes.length;
+    if (n === 0) return;
+    const index = lanes.findIndex((row) => row.displayName === selectedRef.current);
+    const next = index < 0 ? (delta > 0 ? 0 : n - 1) : Math.min(n - 1, Math.max(0, index + delta));
+    setSelected(lanes[next].displayName);
+  };
+  const focusComposer = (): boolean => {
+    const input = composer.current;
+    if (!input || input.disabled) return false;
+    input.focus();
+    return true;
+  };
+  const openLane = (row: LaneRow): void => {
+    setSelected(row.displayName);
+    // A click on the shown lane, or one whose composer is already mounted.
+    window.requestAnimationFrame(() => focusComposer());
+  };
+
   const bindings: KeyBinding[] = [
-    {
-      key: 'i',
-      label: 'Write a prompt',
-      run: () => {
-        if (!composer.current || composer.current.disabled) return false;
-        composer.current.focus();
-        return true;
-      },
-    },
+    { key: ['j', 'ArrowDown'], label: 'Next lane', run: () => moveLane(1) },
+    { key: ['k', 'ArrowUp'], label: 'Previous lane', run: () => moveLane(-1) },
+    { key: 'Enter', label: 'Write to the selected lane', run: () => focusComposer() },
+    { key: 'i', label: 'Write a prompt', run: () => focusComposer() },
     {
       key: ['c', 'C'],
       mod: true,
@@ -634,121 +611,121 @@ export function HarnessWebApp(): JSX.Element {
       run: (event) => card?.press(event.key),
     },
     { key: 'x', label: 'Skip the question', when: questionArmed, run: () => card?.skip() },
-    { key: 'b', label: 'Show / hide the lane sidebar', when: () => lane !== null, run: toggleSidebar },
+    { key: 'b', label: 'Show / hide the lane rail', when: () => lane !== null, run: toggleSidebar },
     { key: 'f', label: 'Follow-ups from the latest reply', when: () => lane !== null, run: openFollowUps },
   ];
   useKeymap(bindings);
 
+  // Bring the selected lane's key into view when the selection moves.
+  useEffect(() => {
+    if (selected === null) return;
+    const key = document.querySelector<HTMLElement>(`.acp-harness__rail-entry[data-lane="${CSS.escape(selected)}"]`);
+    key?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected]);
+
+  // A stale status after the stream drops must not keep a spinner turning.
+  useSpinnerTicker(link === 'live' && lanes.some((row) => row.status === 'busy'));
+
+  const railShown = sidebar || lane === null;
+  const activity = status === 'needs_permission' ? (pending ? 'waiting for permission' : card ? 'waiting for an answer' : '') : '';
+  const footHints = pending ? PERMISSION_HINTS : card ? questionHints(card.payload.wire) : HINTS;
+  const linkNotice = link === 'ended'
+    ? 'Session ended — reopen with Leader W in Krypton.'
+    : link === 'reconnecting'
+      ? 'Connection to Krypton lost — retrying. If Krypton restarted, reopen with Leader W.'
+      : null;
+
   return (
-    <div className="harness-web">
-      {/* No title bar: the transcript gets the height. Transient notices float
-          over the top-right corner; the link state sits in the key-hint line. */}
-      <div className="harness-web__toast">
-        <Banner {...banner.props} />
+    <div className={railShown ? 'acp-harness acp-harness--zen harness-web' : 'acp-harness acp-harness--zen acp-harness--left-panel-hidden harness-web'}>
+      <div className="acp-harness__body">
+        <div className="acp-harness__dashboard">
+          {/* With no lane open the rail is the only content, so it always shows.
+              j / k still switch lanes while it is hidden. */}
+          <aside className="acp-harness__rail" aria-label="Lanes">
+            {lanes.map((row) => (
+              <RailEntry
+                key={row.displayName}
+                lane={row}
+                active={row.displayName === selected}
+                stat={diffStats.get(row.harnessId)}
+                onClick={openLane}
+              />
+            ))}
+            {lanes.length === 0 ? <div className="acp-harness__empty">{loaded ? 'No lanes' : 'Loading lanes…'}</div> : null}
+          </aside>
+          <div className="acp-harness__body-cell">
+            {lane === null ? (
+              <div className="acp-harness__empty harness-web__empty">
+                <p>{loaded ? 'No ACP Harness lane is open in Krypton.' : 'Loading lanes…'}</p>
+                {loaded ? <p>Open a Harness in Krypton with Leader Y.</p> : null}
+              </div>
+            ) : (
+              <div className={`acp-harness__lane acp-harness__lane--active acp-harness__lane--${laneStatus}`}>
+                <LaneHead
+                  lane={lane}
+                  stat={diffStats.get(lane.harnessId)}
+                  activity={activity}
+                  railShown={sidebar}
+                  keysOff={link === 'ended'}
+                  onToggleRail={toggleSidebar}
+                  onModel={(): void => void openPicker('model')}
+                  onMode={(): void => void openPicker('mode')}
+                  onActions={(): void => void openPicker('actions')}
+                />
+                <Transcript lane={lane.displayName} projectDir={lane.cwd} controller={transcript} />
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
-      {link === 'ended' ? (
-        <Banner text="Session ended — reopen with Leader W in Krypton." tone="error" />
-      ) : link === 'reconnecting' ? (
-        <Banner text="Connection to Krypton lost — retrying. If Krypton restarted, reopen with Leader W." tone="info" />
+      {lane !== null ? (
+        <div className="acp-harness__command-center">
+          {/* The decision row sits above the composer instead of replacing it,
+              as the desktop does: a half-written prompt keeps its box and its
+              focus, so its next key never answers a request (spec 411). */}
+          {pending ? (
+            <PermissionDecision
+              pending={pending}
+              waiting={permissions.length - 1}
+              answering={answering}
+              onAnswer={(action): void => void answer(action)}
+            />
+          ) : card ? (
+            <>
+              <QuestionPrompt card={card} answering={answering} />
+              <QuestionDecision card={card} answering={answering} />
+            </>
+          ) : null}
+          <Composer
+            lane={lane.displayName}
+            status={status}
+            queueDepth={lane.queueDepth}
+            draft={draft}
+            disabled={!sendable}
+            disabledReason={link === 'ended' ? 'Session ended' : `${lane.displayName} is ${laneStatusLabel(status)}`}
+            sending={sending}
+            busy={busy}
+            running={status === 'busy' && link === 'live'}
+            inputRef={composer}
+            onDraft={setDraft}
+            onSend={(): void => void send()}
+            onCancel={(): void => void cancel()}
+          />
+        </div>
       ) : null}
 
-      {/* With no lane open the sidebar is the only content, so it always shows. j / k
-          still switch lanes while it is hidden: the roster stays mounted. */}
-      <div className={sidebar || lane === null ? 'harness-web__layout' : 'harness-web__layout harness-web__layout--wide'}>
-        <nav className="harness-web__roster" aria-label="Lanes" hidden={!sidebar && lane !== null}>
-          <RosterList<LaneRow>
-            label="Lanes"
-            items={lanes}
-            selected={selected}
-            itemKey={(row) => row.displayName}
-            deps={(row) => [row.status, row.queueDepth, row.remote, row.cwd, diffStats.get(row.harnessId)]}
-            render={(row) => <LaneItem lane={row} stat={diffStats.get(row.harnessId)} />}
-            onSelect={(row) => setSelected(row.displayName)}
-            onOpen={() => composer.current?.focus()}
-            empty={loaded ? 'No lanes' : 'Loading lanes…'}
-          />
-        </nav>
+      <footer className={lane === null ? 'harness-web__foot harness-web__foot--seam' : 'harness-web__foot'}>
+        <span className="harness-web__foot-hints">
+          <KeyHintRun hints={footHints} />
+        </span>
+        <Readout tone={LINK_TONE[link]}>{LINK_LABEL[link]}</Readout>
+      </footer>
 
-        <main className="harness-web__main">
-          {lane === null ? (
-            <EmptyState
-              text={loaded ? 'No ACP Harness lane is open in Krypton.' : 'Loading lanes…'}
-            >
-              {loaded ? <p className="harness-web__more">Open a Harness in Krypton with Leader Y.</p> : null}
-            </EmptyState>
-          ) : (
-            <>
-              <div className="harness-web__status">
-                <Button
-                  label={sidebar ? 'Hide lanes' : 'Lanes'}
-                  variant="ghost"
-                  kbd="b"
-                  title={sidebar ? 'Hide the lane sidebar' : 'Show the lane sidebar'}
-                  aria-expanded={sidebar}
-                  onClick={toggleSidebar}
-                />
-                <span className="harness-web__status-name">{lane.displayName}</span>
-                <Pill label={status} tone={statusTone(status)} />
-                <DiffStat stat={diffStats.get(lane.harnessId)} />
-                <Button
-                  label={lane.modelName ?? 'model'}
-                  variant="ghost"
-                  kbd="m"
-                  title="Change model"
-                  onClick={(): void => void openPicker('model')}
-                />
-                <Button
-                  label={`permissions: ${lane.permissionMode}`}
-                  variant="ghost"
-                  kbd="p"
-                  title="Change permission mode"
-                  onClick={(): void => void openPicker('mode')}
-                />
-                <Button label="lane" variant="ghost" kbd="x" title="Restart or close" onClick={(): void => void openPicker('actions')} />
-                {lane.queueDepth > 0 ? <span>{`queue ${lane.queueDepth}`}</span> : null}
-                {status === 'needs_permission' ? (
-                  <span className="harness-web__attention">{card ? 'waiting for an answer' : 'waiting for permission'}</span>
-                ) : null}
-              </div>
-              <Transcript lane={lane.displayName} projectDir={lane.cwd} controller={transcript} />
-              {pending ? (
-                <PermissionPrompt
-                  pending={pending}
-                  context={context}
-                  waiting={permissions.length - 1}
-                  answering={answering}
-                  onAnswer={(action): void => void answer(action)}
-                />
-              ) : card ? (
-                <QuestionPrompt card={card} answering={answering} />
-              ) : null}
-              {status === 'busy' && link === 'live' ? (
-                <div className="harness-web__processing" role="status">
-                  <Dot state="add" />
-                  <span>Processing…</span>
-                </div>
-              ) : null}
-              <Composer
-                lane={lane.displayName}
-                draft={draft}
-                disabled={!sendable}
-                disabledReason={link === 'ended' ? 'Session ended' : `${lane.displayName} is ${status}`}
-                sending={sending}
-                busy={busy}
-                inputRef={composer}
-                onDraft={setDraft}
-                onSend={(): void => void send()}
-                onCancel={(): void => void cancel()}
-              />
-            </>
-          )}
-        </main>
-      </div>
-
-      <div className="harness-web__foot">
-        <KbdHints entries={pending ? PERMISSION_HINTS : card ? questionHints(card.payload.wire) : HINTS} />
-        <Pill label={LINK_LABEL[link]} tone={LINK_TONE[link]} />
+      {/* Transient notices float over the top-right corner. */}
+      <div className="harness-web__toast" aria-live="polite">
+        {linkNotice ? <div className={`harness-web__notice harness-web__notice--${link === 'ended' ? 'error' : 'info'}`}>{linkNotice}</div> : null}
+        {notice ? <div className={`harness-web__notice harness-web__notice--${notice.tone}`}>{notice.text}</div> : null}
       </div>
       {controls.element}
     </div>

@@ -1,6 +1,6 @@
 # Harness Web is a React app on its own origin, behind a proxy that holds the control token
 
-> Status: accepted (amended by ADR-0033)
+> Status: accepted (amended by ADR-0033, ADR-0036)
 > Date: 2026-12-06
 
 ## Context

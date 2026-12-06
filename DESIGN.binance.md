@@ -6,9 +6,9 @@ appliesTo: >
   OS browser — the loopback app (src/loopback/: Home, lane monitor, artifact
   gallery, GenUI component gallery, docs/journal reader, issue analyses, review
   archive, command and MCP tool references, Terminal Control monitor, Hurl web
-  client, project timeline, ACP wire profiler, e2e explorer, bug trail; spec 341), the
-  self-contained artifact scaffold (src-tauri/resources/artifact-scaffold.html), and
-  Harness Web (src/web/, served by krypton-web on its own origin; spec 410).
+  client, project timeline, ACP wire profiler, e2e explorer, bug trail; spec 341) and the
+  self-contained artifact scaffold (src-tauri/resources/artifact-scaffold.html). Harness
+  Web (src/web/) is not covered: it follows DESIGN.md (spec 414, ADR-0036).
 colors:
   primary: "#fcd535"     # the single yellow accent (== accent below)
   bg: "#17191d"          # soft near-black canvas (shared by all loopback surfaces)
@@ -314,11 +314,12 @@ full borders, no left rails, one accent.
 
 | Doc | Identity | Surface |
 | --- | --- | --- |
-| `DESIGN.md` | Krypton Console — skeuomorphic instrument faceplate | Every in-app surface (windows, overlays, harness, views) |
+| `DESIGN.md` | Krypton Console — skeuomorphic instrument faceplate | Every in-app surface (windows, overlays, harness, views), and Harness Web in the OS browser |
 | `DESIGN.binance.md` | Binance dark exchange | **Loopback pages in the OS browser** |
 
-The first is the *in-app* identity rendered inside the single Krypton window.
-This one is the only identity that lives **outside** the app, in a real
+The first is the *in-app* identity rendered inside the single Krypton window
+(and on Harness Web, which is the harness itself seen from a browser). This one
+is the identity of the loopback pages, which live **outside** the app in a real
 browser — which is why it is a self-contained, web-conventional system (system
 fonts as fallbacks, OS theme awareness, plain semantic HTML) rather than an
 extension of the in-app chrome. Keep that boundary: do not import the

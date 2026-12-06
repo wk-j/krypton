@@ -106,11 +106,12 @@ export class DesktopTranscript {
     // Row icons (tool glyphs, follow-up glyphs, backend logos) are `<use href>`
     // into one document-level sprite of fixed SVG; the desktop installs it at boot.
     ensureHarnessSymbolDefs();
+    // Spec 414: the page itself is the `.acp-harness` root and the host sits in
+    // its lane body, so the rows' container is a `display: contents` box: the
+    // rows lay out as the lane body's own children, as on the desktop.
     this.root = document.createElement('div');
-    this.root.className = 'acp-harness harness-web__desktop';
-    this.body = document.createElement('div');
-    this.body.className = 'acp-harness__lane-body';
-    this.root.append(this.body);
+    this.root.className = 'harness-web__rows';
+    this.body = this.root;
     host.append(this.root);
     // Agent links: http/https/mailto open in a new tab, anything else stays inert,
     // so a click never navigates the page away from the lane.
@@ -191,15 +192,6 @@ export class DesktopTranscript {
     item.text += text;
     this.rowFor(id)?.update(this.props(item));
     return true;
-  }
-
-  /** The transcript's permission row for a pending request (spec 411 prompt context). */
-  permission(requestId: number): HarnessTranscriptItem['permission'] | null {
-    for (let index = this.items.length - 1; index >= 0; index--) {
-      const permission = this.items[index].permission;
-      if (permission && permission.id === requestId) return permission;
-    }
-    return null;
   }
 
   /** Spec 413: the newest question row while it can still be answered

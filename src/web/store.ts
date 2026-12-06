@@ -22,14 +22,6 @@ export interface LaneRow {
   readonly remote: boolean;
 }
 
-/** What the permission prompt shows from the transcript's permission row (`PermissionPayload`). */
-export interface PermissionContext {
-  readonly id: number;
-  readonly toolName: string;
-  readonly subject: string;
-  readonly argsPreview: string;
-}
-
 /** One `permission.list` row; only the first (oldest) can be answered. */
 export interface PendingPermission {
   readonly requestId: number;

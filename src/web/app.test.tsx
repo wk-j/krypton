@@ -66,35 +66,68 @@ async function status(next: string): Promise<void> {
   }));
 }
 
-describe('Harness Web processing indicator', () => {
-  it('shows processing before any chunk, but not while idle, waiting, or stopped', async () => {
+/** The composer's status readout; `--running` is the processing indicator. */
+function readout(): HTMLElement | null {
+  return host.querySelector<HTMLElement>('.acp-harness__composer .acp-harness__memory-chip');
+}
+
+function running(): boolean {
+  return readout()?.classList.contains('acp-harness__memory-chip--running') ?? false;
+}
+
+describe('Harness Web console shape (spec 414)', () => {
+  it('is one .acp-harness root in the Zen shape, with no loopback-kit class', async () => {
     await act(async () => root.render(<HarnessWebApp />));
-    expect(host.querySelector('.harness-web__processing')?.textContent).toBe('Processing…');
-    expect(host.querySelector('.harness-web__processing')?.getAttribute('role')).toBe('status');
+    const page = host.querySelector('.harness-web');
+    expect(page?.className).toBe('acp-harness acp-harness--zen harness-web');
+    expect(page?.querySelector(':scope > .acp-harness__body > .acp-harness__dashboard > .acp-harness__rail')).not.toBeNull();
+    expect(page?.querySelector('.acp-harness__lane.acp-harness__lane--active.acp-harness__lane--busy > .acp-harness__lane-head')).not.toBeNull();
+    expect(page?.querySelector('.acp-harness__lane--active > .acp-harness__lane-body[role="log"]')).not.toBeNull();
+    expect(page?.querySelector(':scope > .acp-harness__command-center > .acp-harness__composer')).not.toBeNull();
+    expect(host.querySelectorAll('.acp-harness__rail-entry')).toHaveLength(2);
+    expect(host.innerHTML).not.toMatch(/class="[^"]*\blb-/);
+  });
+
+  it('marks the shown lane on the rail and prints its status the desktop way', async () => {
+    await act(async () => root.render(<HarnessWebApp />));
+    const entries = Array.from(host.querySelectorAll<HTMLElement>('.acp-harness__rail-entry'));
+    expect(entries.map((entry) => entry.className)).toEqual([
+      'acp-harness__rail-entry acp-harness__rail-entry--busy acp-harness__rail-entry--active',
+      'acp-harness__rail-entry acp-harness__rail-entry--idle',
+    ]);
+    await status('needs_permission');
+    expect(host.querySelector('.acp-harness__lane-head .acp-harness__lane-status')?.textContent).toBe('action required');
+  });
+});
+
+describe('Harness Web processing indicator', () => {
+  it('lights the readout before any chunk, but not while idle, waiting, or stopped', async () => {
+    await act(async () => root.render(<HarnessWebApp />));
+    expect(running()).toBe(true);
+    expect(readout()?.getAttribute('role')).toBe('status');
 
     for (const next of ['needs_permission', 'awaiting_peer', 'idle', 'stopped']) {
       await status(next);
-      expect(host.querySelector('.harness-web__processing')).toBeNull();
+      expect(running()).toBe(false);
     }
     await status('busy');
-    expect(host.querySelector('.harness-web__processing')?.textContent).toBe('Processing…');
+    expect(running()).toBe(true);
   });
 
   it('does not carry the busy indicator to an idle lane', async () => {
     await act(async () => root.render(<HarnessWebApp />));
     await act(async () => {
-      const option = host.querySelectorAll<HTMLElement>('[role="option"]')[1];
-      option.click();
+      host.querySelector<HTMLElement>('.acp-harness__rail-entry[data-lane="OMP-2"]')?.click();
     });
-    expect(host.querySelector('.harness-web__status-name')?.textContent).toBe('OMP-2');
-    expect(host.querySelector('.harness-web__processing')).toBeNull();
+    expect(host.querySelector('.acp-harness__lane-head .acp-harness__lane-name')?.textContent).toBe('OMP-2');
+    expect(running()).toBe(false);
   });
 
   it('stops claiming to process when the event stream disconnects', async () => {
     await act(async () => root.render(<HarnessWebApp />));
-    expect(host.querySelector('.harness-web__processing')).not.toBeNull();
+    expect(running()).toBe(true);
     await act(async () => disconnect());
-    expect(host.querySelector('.harness-web__processing')).toBeNull();
+    expect(running()).toBe(false);
     expect(host.textContent).toContain('Connection to Krypton lost');
   });
 });
@@ -137,12 +170,12 @@ describe('Harness Web permission prompt focus', () => {
 
   it('takes focus from an empty composer so `a` answers without Esc, then gives it back', async () => {
     await act(async () => root.render(<HarnessWebApp />));
-    const input = host.querySelector<HTMLTextAreaElement>('.harness-web__input');
+    const input = host.querySelector<HTMLTextAreaElement>('textarea.acp-harness__input');
     input?.focus();
     expect(document.activeElement).toBe(input);
 
     await arrive();
-    expect(host.querySelector('.harness-web__permission')).not.toBeNull();
+    expect(host.querySelector('.acp-harness__composer--permission .acp-harness__composer-meta')?.textContent).toBe('perm');
     expect(document.activeElement).not.toBe(input);
 
     await act(async () => press('a'));
@@ -152,13 +185,13 @@ describe('Harness Web permission prompt focus', () => {
     await act(async () => press('a'));
     expect(resolves()).toBe(1);
     expect(vi.mocked(op)).toHaveBeenCalledWith('permission.resolve', { lane: 'OMP-1', requestId: 7, action: 'accept' });
-    expect(host.querySelector('.harness-web__permission')).toBeNull();
+    expect(host.querySelector('[aria-label="Permission request"]')).toBeNull();
     expect(document.activeElement).toBe(input);
   });
 
   it('leaves a half-written prompt alone', async () => {
     await act(async () => root.render(<HarnessWebApp />));
-    const input = host.querySelector<HTMLTextAreaElement>('.harness-web__input');
+    const input = host.querySelector<HTMLTextAreaElement>('textarea.acp-harness__input');
     input?.focus();
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
@@ -173,7 +206,7 @@ describe('Harness Web permission prompt focus', () => {
   });
 });
 
-describe('Harness Web sidebar toggle', () => {
+describe('Harness Web lane rail toggle', () => {
   beforeEach(() => {
     const store = new Map<string, string>();
     vi.stubGlobal('localStorage', {
@@ -184,33 +217,46 @@ describe('Harness Web sidebar toggle', () => {
     });
   });
 
-  function roster(): HTMLElement | null {
-    return host.querySelector<HTMLElement>('.harness-web__roster');
+  /** The desktop hides the zen rail with the root's `--left-panel-hidden`. */
+  function railHidden(): boolean {
+    return host.querySelector('.harness-web')?.classList.contains('acp-harness--left-panel-hidden') ?? false;
   }
 
-  it('hides and shows the lane sidebar from the button and `b`, and remembers it', async () => {
+  it('hides and shows the lane rail from the head key and `b`, and remembers it', async () => {
     await act(async () => root.render(<HarnessWebApp />));
-    expect(roster()?.hidden).toBe(false);
+    expect(railHidden()).toBe(false);
 
-    const button = Array.from(host.querySelectorAll<HTMLButtonElement>('.harness-web__status button'))
-      .find((el) => el.textContent?.includes('Hide lanes'));
+    const button = Array.from(host.querySelectorAll<HTMLButtonElement>('.acp-harness__lane-actions button'))
+      .find((el) => el.textContent?.includes('hide lanes'));
+    expect(button?.className).toBe('acp-harness__review-thread-action');
     expect(button?.getAttribute('aria-expanded')).toBe('true');
     await act(async () => button?.click());
-    expect(roster()?.hidden).toBe(true);
-    expect(host.querySelector('.harness-web__layout--wide')).not.toBeNull();
+    expect(railHidden()).toBe(true);
     expect(localStorage.getItem('harness-web.sidebar')).toBe('hidden');
 
     await act(async () => {
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true }));
     });
-    expect(roster()?.hidden).toBe(false);
+    expect(railHidden()).toBe(false);
     expect(localStorage.getItem('harness-web.sidebar')).toBe('shown');
   });
 
   it('starts hidden when the browser remembers it hidden', async () => {
     localStorage.setItem('harness-web.sidebar', 'hidden');
     await act(async () => root.render(<HarnessWebApp />));
-    expect(roster()?.hidden).toBe(true);
+    expect(railHidden()).toBe(true);
+  });
+
+  it('moves the selection with j / k', async () => {
+    await act(async () => root.render(<HarnessWebApp />));
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }));
+    });
+    expect(host.querySelector('.acp-harness__rail-entry--active')?.getAttribute('data-lane')).toBe('OMP-2');
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true }));
+    });
+    expect(host.querySelector('.acp-harness__rail-entry--active')?.getAttribute('data-lane')).toBe('OMP-1');
   });
 });
 
@@ -266,7 +312,7 @@ describe('Harness Web question prompt (spec 413)', () => {
     now += 500;
     await act(async () => press('x'));
     expect(vi.mocked(op)).toHaveBeenCalledWith('question.answer', { lane: 'OMP-1', requestId: 4, reply: { kind: 'skip' } });
-    expect(document.querySelector<HTMLElement>('.lb-switcher')?.hidden ?? true).toBe(true);
+    expect(document.querySelector<HTMLElement>('.harness-web__picker')?.hidden).toBe(true);
   });
 
   it('re-reads the tail on the question events', async () => {

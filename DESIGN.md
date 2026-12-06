@@ -1,8 +1,8 @@
 ---
 name: Krypton Console
-version: 2.5.0
+version: 2.5.1
 description: Skeuomorphic instrument faceplate — brushed graphite (aluminium in the light scheme) with engraved labels, recessed display wells, flat keys and lit lamps, over a transparent desktop
-appliesTo: "Every surface in the Tauri webview and the live-assist webview. Materials: src/styles/materials.css (--mat-*)."
+appliesTo: "Every surface in the Tauri webview and the live-assist webview, plus Harness Web (src/web/, the harness in the OS browser; spec 414). Materials: src/styles/materials.css (--mat-*)."
 colors:
   primary: "#ffb000"       # silk: engraved label fill, --mat-silk (light: #6e4700)
   lit: "#ffd880"           # lit legend (colour only, no glow), --mat-lit (light: #6e4700)
@@ -466,9 +466,12 @@ identity, not the palette.
 
 ## Sibling aesthetics
 
-Every surface in the app webview follows this file. The only sibling is **`DESIGN.binance.md`**: the
-loopback app opened in the OS browser (`src/loopback/`), a separate document with its own tokens. Its
-GenUI preview stage imports `materials.css`, so catalog components render as they do in the app.
+Every surface in the app webview follows this file, and so does **Harness Web** (`src/web/`): it is
+the harness seen from the OS browser, so it is dressed in the desktop harness's own parts and sheets
+on an opaque theme-background canvas, never in loopback-kit styling (spec 414, ADR-0036). The only
+sibling is **`DESIGN.binance.md`**: the loopback app opened in the OS browser (`src/loopback/`), a
+separate document with its own tokens. Its GenUI preview stage imports `materials.css`, so catalog
+components render as they do in the app.
 
 A new sibling needs a reason that is not taste: a separate document, or a surface that is not Krypton
 chrome. It gets its own `DESIGN.<name>.md` with this frontmatter shape and a single root scoping
@@ -476,6 +479,9 @@ selector, and nothing in it bleeds out of that selector.
 
 ## Changelog
 
+- **2.5.1** — Harness Web (`src/web/`) moves from `DESIGN.binance.md` to this file: one
+  `.acp-harness` root in the Zen shape built from the desktop harness parts and sheets, over an
+  opaque theme-background canvas (spec 414, ADR-0036).
 - **2.5.0** — Keys are flat: `--mat-key` and `--mat-key-hover` are one solid colour instead of a
   top-lit gradient, and `--mat-key-raise` is `none` in both schemes, so a button reads as a control
   by its 1px edge alone. Held and latched keys, key caps and the 1px press are unchanged.

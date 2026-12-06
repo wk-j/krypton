@@ -369,7 +369,7 @@ fn page(proxy: &Proxy) -> Response {
         Assets::Dev(_) => "",
     };
     let html = format!(
-        "<!doctype html>\n<html lang=\"en\" data-scheme=\"dark\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark\">\n<link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\">\n<title>Harness Web · Krypton</title>\n{stylesheet}<script type=\"module\" src=\"/assets/web.js\"></script>\n</head>\n<body>\n<div id=\"harness-web\"><p class=\"lb-boot\">Loading Harness Web…</p></div>\n</body>\n</html>\n"
+        "<!doctype html>\n<html lang=\"en\" data-scheme=\"dark\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark\">\n<link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\">\n<title>Harness Web · Krypton</title>\n{stylesheet}<script type=\"module\" src=\"/assets/web.js\"></script>\n</head>\n<body>\n<div id=\"harness-web\"><p class=\"acp-harness__empty\">Loading Harness Web…</p></div>\n</body>\n</html>\n"
     );
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
 }

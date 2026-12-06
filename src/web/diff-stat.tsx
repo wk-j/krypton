@@ -1,6 +1,8 @@
-// Spec 411 — the project's uncommitted `+added -removed` beside the lane, the
-// same readout and formatting as Krypton's status bar (spec 220,
-// `diffStatBadge`). A clean tree or a Harness without a repo renders nothing.
+// Spec 411 / 414 — the project's uncommitted `+added -removed`, the same
+// figures and formatting as Krypton's status bar (spec 220, `diffStatBadge`),
+// in the window footer's add / remove ink. The caller's readout (the rail
+// metric, the lane head's readout window) carries the title. A clean tree or a
+// Harness without a repo renders nothing.
 
 import type { JSX } from 'react';
 
@@ -11,9 +13,8 @@ export function DiffStat({ stat }: { stat: WorkingDiffStat | null | undefined })
   const badge = diffStatBadge(stat);
   if (!badge) return null;
   return (
-    <span className="harness-web__diff-stat" title={badge.title} aria-label={badge.title}>
-      <span className="harness-web__diff-add">{badge.added}</span>
-      <span className="harness-web__diff-del">{badge.removed}</span>
-    </span>
+    <>
+      <span className="harness-web__diff-add">{badge.added}</span> <span className="harness-web__diff-del">{badge.removed}</span>
+    </>
   );
 }

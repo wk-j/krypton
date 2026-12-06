@@ -5,6 +5,7 @@
 > Milestone: M-ACP — Harness convergence
 > Amended (2026-12-06): working-tree diff stat — see [Diff stat](#diff-stat-amendment).
 > Superseded in part by [spec 412](./0412-harness-web-desktop-transcript.md): the React markdown walker (`markdown.tsx`), tool steps (`tool-detail.tsx`) and the `e` key are gone; the transcript is drawn by the desktop row components. Permissions, lane controls and diff stat stand.
+> Restyled by [spec 414](./0414-harness-web-console-style.md): the kit parts named below are gone. The pickers are the desktop model-picker plate with a filter well (same keys, `↑`/`↓` while the filter has focus), the kit buttons are head keys and pressable key legends, the permission card is the desktop `PERM` decision row, and `ConfirmDialog` is the desktop dialog plate. Behaviour is unchanged.
 
 ## Problem
 
