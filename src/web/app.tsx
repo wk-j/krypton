@@ -455,11 +455,11 @@ export function HarnessWebApp(): JSX.Element {
 
   return (
     <div className="harness-web">
-      <header className="harness-web__bar">
-        <h1 className="harness-web__title">Harness Web</h1>
-        <Pill label={LINK_LABEL[link]} tone={LINK_TONE[link]} />
+      {/* No title bar: the transcript gets the height. Transient notices float
+          over the top-right corner; the link state sits in the key-hint line. */}
+      <div className="harness-web__toast">
         <Banner {...banner.props} />
-      </header>
+      </div>
 
       {link === 'ended' ? (
         <Banner text="Session ended — reopen with Leader W in Krypton." tone="error" />
@@ -548,7 +548,10 @@ export function HarnessWebApp(): JSX.Element {
         </main>
       </div>
 
-      <KbdHints entries={pending ? PERMISSION_HINTS : HINTS} />
+      <div className="harness-web__foot">
+        <KbdHints entries={pending ? PERMISSION_HINTS : HINTS} />
+        <Pill label={LINK_LABEL[link]} tone={LINK_TONE[link]} />
+      </div>
       {controls.element}
     </div>
   );

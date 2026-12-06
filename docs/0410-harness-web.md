@@ -274,11 +274,16 @@ loopback-origin surfaces, which are a different origin.
   queue` while the lane is busy), and while a turn runs a clickable `Ctrl+C
   cancel` cap joins them. It is disabled while the lane is `starting`, `error` or
   `stopped`.
-- **Connection pill** in the header: `connecting`, `live`, `reconnecting`,
-  `session ended`. Losing the stream shows a "Connection to Krypton lost —
-  retrying" banner and reconnects with a 1 s → 5 s backoff.
-- **Errors**: kit `Banner` (operation errors, session ended); kit `EmptyState`
-  (no Harness open); kit `KbdHints` strip at the bottom.
+- **No title bar**: the transcript gets the height.
+- **Connection pill** at the end of the bottom key-hint strip: `connecting`,
+  `live`, `reconnecting`, `session ended`. Losing the stream shows a
+  "Connection to Krypton lost — retrying" banner and reconnects with a 1 s → 5 s
+  backoff.
+- **Errors**: transient notices (operation errors, confirmations) are a kit
+  `Banner` floating over the top-right corner (`.harness-web__toast`), so they
+  take no row. Session ended and reconnecting stay inline banners. Kit
+  `EmptyState` covers "no Harness open", and the kit `KbdHints` strip sits at
+  the bottom.
 - There is no left-edge accent rail (ADR-0027), and the only `infinite`
   animation is the text caret.
 

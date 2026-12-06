@@ -5,14 +5,22 @@
   .harness-web {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     height: 100vh;
-    padding: 12px 16px 8px;
+    padding: 8px 16px;
   }
 
-  .harness-web__bar { display: flex; align-items: center; gap: 12px; min-height: 28px; }
-  .harness-web__bar .lb-banner { margin: 0; }
-  .harness-web__title { margin: 0; font: 700 14px var(--sans); letter-spacing: .04em; color: var(--fg); }
+  /* Transient notices float over the corner instead of taking a row. */
+  .harness-web__toast { position: fixed; top: 12px; right: 20px; z-index: 20; max-width: min(520px, 60vw); pointer-events: none; }
+  .harness-web__toast .lb-banner {
+    margin: 0;
+    /* --tint is translucent: lay it over the opaque card colour so the transcript does not show through. */
+    background: linear-gradient(var(--tint), var(--tint)), var(--card);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
+  }
+
+  .harness-web__foot { display: flex; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .harness-web__foot .lb-hints { flex: 1; margin: 0; padding: 0; border: 0; }
 
   .harness-web__layout {
     display: grid;
