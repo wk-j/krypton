@@ -1,11 +1,9 @@
 // Spec 410 — the prompt box. `Enter` sends, `Shift+Enter` adds a line, `Esc`
 // hands the keyboard back to the lane list. There is no Send button: `Enter` is
-// the one way to send, and a key cap inside the box says so. A Cancel button
-// shows while a turn runs.
+// the one way to send, and a key cap inside the box says so. While a turn runs
+// the box also carries a `Ctrl+C cancel` cap, clickable for mouse users.
 
 import type { JSX, KeyboardEvent, Ref } from 'react';
-
-import { Button } from '../loopback/kit/button';
 
 export interface ComposerProps {
   readonly lane: string;
@@ -39,7 +37,7 @@ export function Composer(props: ComposerProps): JSX.Element {
       <div className="harness-web__field">
         <textarea
           ref={inputRef}
-          className="harness-web__input"
+          className={busy ? 'harness-web__input harness-web__input--busy' : 'harness-web__input'}
           value={draft}
           disabled={disabled}
           readOnly={sending}
@@ -50,18 +48,26 @@ export function Composer(props: ComposerProps): JSX.Element {
           onChange={(event): void => props.onDraft(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        {disabled ? null : (
-          <span className="harness-web__enter" aria-hidden="true">
-            <kbd>Enter</kbd>
-            {sending ? ' sending…' : busy ? ' queue' : ' send'}
-          </span>
-        )}
+        <span className="harness-web__enter">
+          {busy ? (
+            <button
+              type="button"
+              className="harness-web__hint-btn"
+              title={`Cancel ${lane}'s turn`}
+              onClick={(): void => props.onCancel()}
+            >
+              <kbd>Ctrl+C</kbd>
+              {' cancel'}
+            </button>
+          ) : null}
+          {disabled ? null : (
+            <span aria-hidden="true">
+              <kbd>Enter</kbd>
+              {sending ? ' sending…' : busy ? ' queue' : ' send'}
+            </span>
+          )}
+        </span>
       </div>
-      {busy ? (
-        <div className="harness-web__actions">
-          <Button label="Cancel" variant="ghost" kbd="Ctrl+C" onClick={(): void => props.onCancel()} />
-        </div>
-      ) : null}
     </div>
   );
 }

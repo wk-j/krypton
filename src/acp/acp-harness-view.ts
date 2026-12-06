@@ -233,6 +233,7 @@ import {
 } from './harness-directory';
 import { publishControlEvent, type ControlEventKind } from './control-publish';
 import { toolDetail, toolSummary } from './control-tool-detail';
+import { itemsLimit, laneItems } from './control-transcript-items';
 import type { WorkingDiffStat } from '../window-footer-diff-stat';
 import type { ControlCaller, TelegramControlCaller } from './control-types';
 import { parseMentionFanOut } from './mention-parse';
@@ -459,7 +460,7 @@ import { gridifyCodeBlocks } from './cell-grid';
 import {
   agentLinkOpenAction,
   makeSafeRenderer,
-  md,
+  markdownToSafeHtml,
   resolveLocalImageSrcs,
   streamingMarkdownDroppedTable,
 } from './harness-markdown';
@@ -2537,6 +2538,13 @@ export class AcpHarnessView implements ContentView {
           // spec 411: a small summary; the full call is `lane.tool_detail`.
           tool: toolSummary(item),
         }));
+      case 'lane.items':
+        // spec 412: allowlisted items for the desktop rows in Harness Web.
+        return laneItems(
+          lane.transcript,
+          { user: lane.currentUserId, assistant: lane.currentAssistantId, thought: lane.currentThoughtId },
+          itemsLimit(params.limit),
+        );
       case 'lane.tool_detail': {
         const id = requiredString(params, 'id');
         const item = lane.transcript.find((entry) => entry.id === id);
@@ -15205,7 +15213,7 @@ export class AcpHarnessView implements ContentView {
       smd.parser_end(parser);
       // Spec 117 table guard: same output as the mounted path.
       if (streamingMarkdownDroppedTable(offscreen, item.text)) {
-        offscreen.innerHTML = md.parse(item.text, { async: false }) as string;
+        offscreen.innerHTML = markdownToSafeHtml(item.text);
         gridifyCodeBlocks(offscreen);
       }
       if (!this.remoteRuntimeId) resolveLocalImageSrcs(offscreen, this.projectDir);

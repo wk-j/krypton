@@ -54,8 +54,9 @@ Listed by spec number. Older specs remain in this directory.
 | 409 | [Hide Workspace Status Bar](./0409-hide-workspace-status-bar.md) |
 | 410 | [Harness Web](./0410-harness-web.md) |
 | 411 | [Harness Web v2: Markdown, Permissions, Tool Detail, Lane Controls](./0411-harness-web-v2.md) |
+| 412 | [Harness Web Desktop Transcript](./0412-harness-web-desktop-transcript.md) |
 
-## ADRs (33)
+## ADRs (34)
 
 | # | Decision |
 |---|----------|
@@ -92,6 +93,7 @@ Listed by spec number. Older specs remain in this directory.
 | 31 | [The UI reads only canonical lane events; adapters own the ACP wire](./adr/0031-ui-reads-only-canonical-lane-events.md) |
 | 32 | [Harness Web is a React app on its own origin, behind a proxy that holds the control token](./adr/0032-harness-web-is-a-react-app-on-its-own-origin.md) |
 | 33 | [Harness Web may answer permissions, control lanes and render markdown](./adr/0033-harness-web-may-answer-permissions-and-control-lanes.md) |
+| 34 | [Harness Web renders the desktop transcript rows](./adr/0034-harness-web-renders-the-desktop-transcript-rows.md) |
 
 ## Also
 

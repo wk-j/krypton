@@ -4,6 +4,7 @@
 > Date: 2026-12-06
 > Milestone: M-ACP — Harness convergence
 > Amended (2026-12-06): working-tree diff stat — see [Diff stat](#diff-stat-amendment).
+> Superseded in part by [spec 412](./0412-harness-web-desktop-transcript.md): the React markdown walker (`markdown.tsx`), tool steps (`tool-detail.tsx`) and the `e` key are gone; the transcript is drawn by the desktop row components. Permissions, lane controls and diff stat stand.
 
 ## Problem
 

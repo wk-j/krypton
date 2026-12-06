@@ -11,7 +11,7 @@ import { gridifyCodeBlocks } from './cell-grid';
 import {
   agentLinkOpenAction,
   makeSafeRenderer,
-  md,
+  markdownToSafeHtml,
   rerenderAssistantMarkdownWithMarked,
   resolveLocalImageSrcs,
   sanitizeHref,
@@ -29,7 +29,7 @@ export function liveAssistUsesMarkdown(kind: string): boolean {
 }
 
 export function liveAssistMarkdownHtml(text: string): string {
-  return md.parse(text, { async: false }) as string;
+  return markdownToSafeHtml(text);
 }
 
 export function parkLiveAssistCaret(body: HTMLElement): HTMLElement | null {

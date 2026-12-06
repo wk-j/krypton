@@ -3,6 +3,10 @@
 // lane artifacts on :8765 cannot read it — ADR 0032) and dropped from the URL.
 
 import '../loopback/styles/base.css';
+// Spec 412: the shell rules the desktop rows sit in and the material tokens
+// (spec 366). Each row component imports its own sheet.
+import '../styles/harness-shared.css';
+import '../styles/materials.css';
 import './web.css';
 
 import { StrictMode } from 'react';

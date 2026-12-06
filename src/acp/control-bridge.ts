@@ -100,6 +100,16 @@ export async function route(
       lanes: entry.listLanes(),
     }));
   }
+  // spec 412: the resolved theme + font, the same payload as the component
+  // gallery's theme.json, so Harness Web paints the desktop rows in the user's
+  // colours. Read-only; nothing but colours and a font leaves the config.
+  if (operation === 'app.theme') {
+    const [theme, config] = await Promise.all([
+      invoke<unknown>('get_theme'),
+      invoke<{ font: unknown }>('get_config'),
+    ]);
+    return { theme, font: config.font };
+  }
   if (operation === 'peer.list') {
     return listHarnessEntries().flatMap((entry) => entry.listLanes());
   }

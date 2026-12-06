@@ -1,6 +1,6 @@
 # Harness Web may answer permissions, control lanes and render markdown
 
-> Status: accepted
+> Status: accepted (amended by ADR-0034)
 > Date: 2026-12-06
 > Amends: ADR-0032
 

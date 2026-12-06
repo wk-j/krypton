@@ -48,6 +48,9 @@ const WEB_OPERATIONS: &[&str] = &[
     "lane.permission_mode",
     "lane.restart",
     "lane.close",
+    // spec 412 (ADR-0034): read-only items for the desktop rows, and the theme.
+    "lane.items",
+    "app.theme",
 ];
 /// A little over the control server's own 30 s round-trip timeout.
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(35);
@@ -806,7 +809,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn forwards_the_spec_411_operations() {
+    async fn forwards_the_spec_411_and_412_operations() {
         let (upstream, seen) = mock_control().await;
         let port = start_proxy(upstream, Assets::Dev("http://localhost:1420".into())).await;
         let added = [
@@ -819,6 +822,8 @@ mod tests {
             "lane.permission_mode",
             "lane.restart",
             "lane.close",
+            "lane.items",
+            "app.theme",
         ];
         for operation in added {
             let reply = reqwest::Client::new()

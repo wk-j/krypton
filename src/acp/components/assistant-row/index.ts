@@ -32,7 +32,7 @@ import {
 import {
   STREAMING_MARKDOWN_LIVE_CLASS,
   makeSafeRenderer,
-  md,
+  markdownToSafeHtml,
   rerenderAssistantMarkdownWithMarked,
   resolveLocalImageSrcs,
   streamingMarkdownDroppedTable,
@@ -258,7 +258,7 @@ export class AssistantRow extends TranscriptRow {
     const { item } = next;
     if (item.markdownSource !== item.text || item.markdownHtml === undefined) {
       try {
-        item.markdownHtml = md.parse(item.text, { async: false }) as string;
+        item.markdownHtml = markdownToSafeHtml(item.text);
         item.markdownSource = item.text;
       } catch {
         item.markdownHtml = undefined;

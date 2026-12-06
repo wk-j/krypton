@@ -58,50 +58,14 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 14px;
+    gap: 8px;
     min-height: 0;
     overflow: auto;
-    padding: 14px 16px;
+    padding: 10px 4px;
   }
   .harness-web__more { margin: 0; color: var(--muted); font: 12px var(--mono); }
 
-  .harness-web__row { display: flex; flex-direction: column; gap: 4px; }
-  .harness-web__row--user { padding: 8px 12px; border-radius: 8px; background: var(--tint); }
   .harness-web__label { color: var(--muted); font: 600 11px var(--mono); letter-spacing: .04em; }
-  .harness-web__text {
-    color: var(--text);
-    font-size: 14px;
-    line-height: 1.6;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .harness-web__row--user .harness-web__text,
-  .harness-web__row--assistant .harness-web__text { color: var(--fg); }
-  .harness-web__row--error .harness-web__text { color: var(--del); }
-
-  .harness-web__caret {
-    display: inline-block;
-    width: .5em;
-    height: 1em;
-    margin-left: 2px;
-    vertical-align: text-bottom;
-    background: var(--accent);
-    animation: harness-web-caret 1s steps(1) infinite;
-  }
-  @keyframes harness-web-caret { 50% { opacity: 0; } }
-
-  .harness-web__activity > summary { color: var(--muted); font: 12px var(--mono); cursor: pointer; }
-  .harness-web__steps {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 6px;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-  }
-  .harness-web__step { display: flex; flex-direction: column; gap: 2px; }
-  .harness-web__step-text { color: var(--text); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
   .harness-web__composer {
     display: flex;
@@ -115,10 +79,24 @@
     position: absolute;
     right: 22px; /* clear of the textarea's resize grip */
     bottom: 8px;
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
     color: var(--muted);
     font: 11px var(--mono);
     pointer-events: none;
   }
+  .harness-web__hint-btn {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+  .harness-web__hint-btn:hover,
+  .harness-web__hint-btn:focus-visible { color: var(--fg); }
   .harness-web__enter kbd {
     padding: 1px 5px;
     border: 1px solid var(--border);
@@ -139,48 +117,12 @@
     color: var(--fg);
     font: 14px/1.6 var(--sans);
   }
+  .harness-web__input--busy { padding-right: 200px; }
   .harness-web__input:focus { outline: 1px solid var(--accent); outline-offset: 0; }
   .harness-web__input:disabled { opacity: .6; }
   .harness-web__actions { display: flex; gap: 8px; }
 
-  /* Spec 411 — markdown bodies (kit .lb-prose), tool steps, the permission
-   * prompt and the confirm dialog. */
-  .harness-web__body { min-width: 0; }
-  .harness-web__md { font-size: 14px; line-height: 1.6; color: var(--fg); }
-  .harness-web__md :is(h1, h2, h3) { margin: 1em 0 .5em; }
-  .harness-web__md h1 { font-size: 1.35em; }
-  .harness-web__md h2 { font-size: 1.2em; }
-  .harness-web__md h3 { font-size: 1.05em; }
-  .harness-web__md p { margin: .5em 0; }
-  .harness-web__md pre { margin: .6em 0; }
-  .harness-web__row--thought .harness-web__md { color: var(--muted); }
-  .harness-web__table { overflow-x: auto; }
-  .harness-web__table table { width: auto; min-width: 50%; margin: .6em 0; }
-  .harness-web__link { color: var(--muted); text-decoration: underline dotted; }
-
-  .harness-web__step > summary,
-  .harness-web__step-summary { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
-  .harness-web__step-summary .harness-web__step-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .harness-web__tool { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; }
-  .harness-web__tool-section { display: flex; flex-direction: column; gap: 2px; }
-  .harness-web__pre {
-    margin: 0;
-    max-height: 40vh;
-    overflow: auto;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--code-bg);
-    color: var(--fg);
-    font: 12px/1.45 var(--mono);
-    white-space: pre;
-  }
-  .harness-web__command { color: var(--accent); }
-  .harness-web__diff { display: flex; flex-direction: column; gap: 2px; }
-  .harness-web__diff-path { color: var(--fg); font: 600 12px var(--mono); }
-  .harness-web__diff-line--add { color: var(--add); }
-  .harness-web__diff-line--del { color: var(--del); }
-
+  /* Spec 411 — the permission prompt and the confirm dialog. */
   .harness-web__permission {
     display: flex;
     flex-direction: column;
@@ -215,4 +157,44 @@
     .harness-web__layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 30vh) minmax(0, 1fr); }
     .harness-web__roster { border-right: 0; border-bottom: 1px solid var(--border); }
   }
+}
+
+/* Spec 412 — the desktop transcript rows on this page. They are authored
+ * against the app's global reset (src/styles/base.css): border-box, no UA
+ * margins or padding. Scoped to the stage, in `lb.reset`, so the production
+ * component rules (every `krypton.*` layer ranks above `lb.*`, base.css) win. */
+@layer lb.reset {
+  .harness-web__stage, .harness-web__stage *, .harness-web__stage *::before,
+  .harness-web__stage *::after { margin: 0; padding: 0; box-sizing: border-box; }
+}
+
+/* `harness-shared.css` sizes `.acp-harness` as a lane box with its own
+ * scrolling body; here the page's `.harness-web__transcript` scrolls and the
+ * stage is as tall as its rows. Same layer, higher specificity (as the spec
+ * 381 gallery stage does). */
+@layer krypton.base {
+  .harness-web__stage .acp-harness { height: auto; overflow: visible; }
+  .harness-web__stage .acp-harness__lane-body { flex: none; overflow: visible; padding: 6px 12px 10px; }
+
+  /* src/styles/kbd.css styles bare `kbd`, which would restyle the page's own
+   * key caps: the cap rule is scoped to the stage. Keep in step with kbd.css. */
+  .harness-web__stage kbd {
+    display: inline-block;
+    padding: 0 4px;
+    border: 1px solid var(--mat-key-edge);
+    border-radius: 4px;
+    background: var(--mat-key-down);
+    box-shadow: var(--mat-key-sunk);
+    color: var(--mat-lit);
+    font: inherit;
+    font-size: 0.92em;
+    font-style: normal;
+    line-height: 1.1;
+    letter-spacing: normal;
+    text-transform: none;
+    text-shadow: var(--mat-print);
+    white-space: nowrap;
+  }
+  /* No hint mode on the web: a row's hint legend has no key to answer it. */
+  .harness-web__stage .krypton-key-hint { display: none; }
 }

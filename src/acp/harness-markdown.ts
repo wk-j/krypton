@@ -131,6 +131,93 @@ export function resolveLocalImageSrcs(root: HTMLElement, cwd: string | null): vo
   }
 }
 
+// ─── Spec 412 Phase 0: the one sanitised marked path ─────────────────────
+//
+// `marked` passes raw HTML and `javascript:` hrefs through unchanged, and the
+// app webview runs with no CSP. Every place a harness surface turns marked
+// output into DOM goes through `markdownToSafeHtml()` (ADR-0034); streaming
+// output (smd) is already safe because smd writes raw HTML as text nodes.
+
+/** What marked GFM + highlight.js emit, plus harmless inline formatting agents write as raw HTML. */
+const SAFE_ELEMENTS = new Set([
+  'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'CODE',
+  'SPAN', 'EM', 'STRONG', 'DEL', 'A', 'IMG', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD',
+  'HR', 'BR', 'INPUT', 'B', 'I', 'U', 'S', 'SUB', 'SUP', 'KBD', 'MARK', 'SMALL',
+]);
+
+/** Dropped with everything inside them. Every other unknown element becomes its text. */
+const DROPPED_ELEMENTS = new Set([
+  'SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEMPLATE', 'NOSCRIPT', 'TITLE', 'FRAME', 'FRAMESET',
+]);
+
+const SAFE_ATTRIBUTES = new Set(['href', 'src', 'alt', 'title', 'class', 'align', 'start']);
+const CHECKBOX_ATTRIBUTES = new Set(['type', 'checked', 'disabled']);
+
+function sanitizeElement(element: Element): void {
+  const tag = element.tagName.toUpperCase();
+  const checkbox = tag === 'INPUT' && (element.getAttribute('type') ?? '').toLowerCase() === 'checkbox';
+  for (const attribute of Array.from(element.attributes)) {
+    const name = attribute.name.toLowerCase();
+    const allowed = SAFE_ATTRIBUTES.has(name) || (checkbox && CHECKBOX_ATTRIBUTES.has(name));
+    if (!allowed) element.removeAttribute(attribute.name);
+  }
+  const href = element.getAttribute('href');
+  if (href !== null) element.setAttribute('href', sanitizeHref(href));
+  const src = element.getAttribute('src');
+  if (src !== null) {
+    const safe = sanitizeSrc(src);
+    if (safe === null) element.removeAttribute('src');
+    else element.setAttribute('src', safe);
+  }
+}
+
+/**
+ * In place: elements outside the allowlist become their text (or vanish, for
+ * script-like ones); attributes outside the allowlist are dropped; `href` /
+ * `src` go through `sanitizeHref` / `sanitizeSrc`. A non-checkbox `<input>`
+ * becomes nothing.
+ */
+export function sanitizeMarkdownTree(root: ParentNode): void {
+  // Depth-first over a static list, deepest first, so replacing a node never
+  // skips its siblings and a replaced subtree is already clean text.
+  const elements = Array.from(root.querySelectorAll('*')).reverse();
+  for (const element of elements) {
+    const tag = element.tagName.toUpperCase();
+    if (DROPPED_ELEMENTS.has(tag)) {
+      element.remove();
+    } else if (!SAFE_ELEMENTS.has(tag)) {
+      element.replaceWith(element.ownerDocument.createTextNode(element.textContent ?? ''));
+    } else if (tag === 'INPUT' && (element.getAttribute('type') ?? '').toLowerCase() !== 'checkbox') {
+      element.remove();
+    } else {
+      sanitizeElement(element);
+    }
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**
+ * marked → `<template>` (inert: nothing loads or runs) → `sanitizeMarkdownTree`
+ * → HTML string. The only sanctioned way for harness code to put marked output
+ * in the DOM. Never throws: a parse failure comes back as escaped text.
+ */
+export function markdownToSafeHtml(text: string): string {
+  let html: string;
+  try {
+    html = md.parse(text, { async: false }) as string;
+  } catch (error) {
+    console.warn('[spec412] marked parse failed; rendering text', error);
+    return `<p>${escapeHtml(text)}</p>`;
+  }
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  sanitizeMarkdownTree(template.content);
+  return template.innerHTML;
+}
+
 export interface SafeRendererOptions {
   /** Spec 324: lay fenced code that is laid out by character columns (`needsCellGrid`) out on a cell grid. */
   readonly cellGrid?: boolean;
@@ -223,7 +310,7 @@ export function streamingMarkdownDroppedTable(body: HTMLElement, text: string): 
 
 // Re-render assistant markdown into `body` with marked (robust GFM tables),
 // preserving a leading lane-mail provenance node the streaming body may carry.
-// On parse failure the existing streaming-markdown body is left untouched.
+// Spec 412: the output is sanitised; a parse failure renders the text escaped.
 export function rerenderAssistantMarkdownWithMarked(
   body: HTMLElement,
   text: string,
@@ -233,21 +320,14 @@ export function rerenderAssistantMarkdownWithMarked(
   const prov = body.querySelector<HTMLElement>(
     ':scope > .acp-harness__lane-mail-provenance',
   );
-  let html: string;
-  try {
-    html = md.parse(text, { async: false }) as string;
-  } catch (e) {
-    console.warn('[spec117] marked table re-render failed; keeping stream output', e);
-    return;
-  }
-  body.innerHTML = html;
+  body.innerHTML = markdownToSafeHtml(text);
   if (prov) body.insertBefore(prov, body.firstChild);
   if (resolveLocalImages) resolveLocalImageSrcs(body, projectDir);
 }
 
 /** Spec 216: peek thought uses the same marked GFM as sealed assistant rows. */
 export function peekThoughtMarkdownHtml(text: string): string {
-  return md.parse(text, { async: false }) as string;
+  return markdownToSafeHtml(text);
 }
 
 export function renderPeekThoughtMarkdown(

@@ -16,7 +16,7 @@
 import { el } from '../../../ui/dom';
 import { gridifyCodeBlocks } from '../../cell-grid';
 import { backendLogoId } from '../../harness-lane-identity';
-import { md } from '../../harness-markdown';
+import { markdownToSafeHtml } from '../../harness-markdown';
 import type { HarnessTranscriptItem, InterLanePayload } from '../../harness-view-types';
 import { TranscriptRow, type RowProps } from '../transcript-row';
 import type { ComponentDef } from '../types';
@@ -44,7 +44,7 @@ export function formatLaneMailMetaLine(payload: InterLanePayload): string {
 function laneMailHtml(item: HarnessTranscriptItem, message: string): string | undefined {
   if (item.markdownSource === message && item.markdownHtml !== undefined) return item.markdownHtml;
   try {
-    item.markdownHtml = md.parse(message, { async: false }) as string;
+    item.markdownHtml = markdownToSafeHtml(message);
     item.markdownSource = message;
   } catch {
     item.markdownHtml = undefined;

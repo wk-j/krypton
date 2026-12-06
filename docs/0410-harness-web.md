@@ -3,7 +3,7 @@
 > Status: Implemented
 > Date: 2026-12-06
 > Milestone: M-ACP — Harness convergence
-> Extended by: [spec 411](./0411-harness-web-v2.md) (markdown, permissions, tool detail, lane controls; ADR-0033)
+> Extended by: [spec 411](./0411-harness-web-v2.md) (markdown, permissions, tool detail, lane controls; ADR-0033), [spec 412](./0412-harness-web-desktop-transcript.md) (the transcript drawn by the desktop row components; ADR-0034)
 
 ## Problem
 
@@ -269,9 +269,11 @@ loopback-origin surfaces, which are a different origin.
   already there.
 - **Status line** (`.harness-web__status`): lane status, model, permission
   mode. `needs_permission` reads "waiting for permission — answer in Krypton".
-- **Composer** (`.harness-web__composer`): a textarea that sends on `Enter`
-  (no Send button; an `Enter send` key cap sits inside the box) plus a kit **Cancel** button while a
-  turn runs. It is disabled while the lane is `starting`, `error` or `stopped`.
+- **Composer** (`.harness-web__composer`): a textarea that sends on `Enter`.
+  There is no Send button: key caps inside the box say `Enter send` (`Enter
+  queue` while the lane is busy), and while a turn runs a clickable `Ctrl+C
+  cancel` cap joins them. It is disabled while the lane is `starting`, `error` or
+  `stopped`.
 - **Connection pill** in the header: `connecting`, `live`, `reconnecting`,
   `session ended`. Losing the stream shows a "Connection to Krypton lost —
   retrying" banner and reconnects with a 1 s → 5 s backoff.

@@ -1,8 +1,9 @@
 // Spec 410 — Harness Web: lanes across every open Harness, the selected lane's
 // live transcript, and a prompt box. Krypton's AcpHarnessView stays the only
 // owner of lane state (ADR-0007); this page re-reads it through the proxy and
-// follows the control event stream between reads. Spec 411 adds markdown,
-// permission answers, tool-call detail and lane controls.
+// follows the control event stream between reads. Spec 411 adds permission
+// answers and lane controls; spec 412 draws the transcript with the desktop
+// harness row components (`lane.items`, `app.theme`).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
@@ -17,8 +18,11 @@ import { KbdHints } from '../loopback/kit/kbd-hints';
 import { RosterList } from '../loopback/kit/roster';
 import type { KeyBinding } from '../loopback/kit/lib/keymap';
 
-import { streamChangesRoster, streamNeedsSnapshot, streamText } from '../acp/lane-stream';
+import { streamChangesRoster, streamNeedsSnapshot } from '../acp/lane-stream';
+import type { LaneItemsReply } from '../acp/control-transcript-items';
 import type { WorkingDiffStat } from '../window-footer-diff-stat';
+import { applyKryptonThemePayload } from '../loopback/kit/lib/krypton-theme';
+import type { GalleryThemePayload } from '../loopback/kit/lib/krypton-theme';
 import { op, OperationError, parseStreamEvent, SessionEndedError, streamEvents } from './api';
 import type { SseMessage } from './api';
 import { Composer } from './composer';
@@ -26,22 +30,10 @@ import { DiffStat } from './diff-stat';
 import { useLaneControls } from './lane-controls';
 import type { PickerKind } from './lane-controls';
 import { PermissionPrompt } from './permission';
-import {
-  appendChunk,
-  applySnapshot,
-  canSend,
-  coalesce,
-  displayRows,
-  EMPTY_VIEW,
-  harnessIds,
-  isBusy,
-  permissionContext,
-  pickLane,
-  projectLabel,
-} from './store';
-import type { LaneRow, PendingPermission, TranscriptView, WebTranscriptItem } from './store';
-import { Transcript } from './transcript';
-import type { ExpandSignal } from './transcript';
+import { chunkTarget } from './desktop-transcript';
+import { canSend, coalesce, harnessIds, isBusy, pickLane, projectLabel } from './store';
+import type { LaneRow, PendingPermission, PermissionContext } from './store';
+import { Transcript, TranscriptController } from './transcript';
 
 type Link = 'connecting' | 'live' | 'reconnecting' | 'ended';
 
@@ -49,6 +41,9 @@ const RETRY_FIRST_MS = 1000;
 /** Same cadence as Krypton's own status-bar readout (spec 220 `DIFF_STAT_POLL_MS`). */
 const DIFF_STAT_POLL_MS = 4000;
 const RETRY_MAX_MS = 5000;
+/** Items read on open / gap / lane switch, and at each boundary (spec 412). */
+const FULL_ITEMS = 120;
+const TAIL_ITEMS = 30;
 
 const LINK_LABEL: Record<Link, string> = {
   connecting: 'connecting',
@@ -67,7 +62,6 @@ const HINTS: readonly (readonly [string, string])[] = [
   ['Ctrl+C', 'cancel turn'],
   ['m / p', 'model / mode'],
   ['x', 'lane actions'],
-  ['e', 'steps'],
 ];
 
 const PERMISSION_HINTS: readonly (readonly [string, string])[] = [
@@ -115,13 +109,13 @@ export function HarnessWebApp(): JSX.Element {
   const [lanes, setLanes] = useState<readonly LaneRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const [view, setView] = useState<TranscriptView>(EMPTY_VIEW);
+  const transcript = useMemo(() => new TranscriptController(), []);
   const [link, setLink] = useState<Link>('connecting');
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const [answering, setAnswering] = useState(false);
-  const [expand, setExpand] = useState<ExpandSignal>({ open: false, rev: 0 });
+  const [context, setContext] = useState<PermissionContext | null>(null);
   const [diffStats, setDiffStats] = useState<ReadonlyMap<string, WorkingDiffStat | null>>(new Map());
   const banner = useBanner();
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -161,15 +155,34 @@ export function HarnessWebApp(): JSX.Element {
     [],
   );
 
+  // Spec 412: a full read rebuilds every row; a tail read at a boundary only
+  // touches the newest rows (sealed rows stay static).
   const refreshTranscript = useMemo(
     () =>
       coalesce(async () => {
         const lane = selectedRef.current;
         if (lane === null) return;
-        const items = await op<WebTranscriptItem[]>('lane.transcript', { lane });
-        if (selectedRef.current !== lane) return;
-        const busy = isBusy(statusRef.current.get(lane) ?? '');
-        setView((current) => applySnapshot(current, items, busy));
+        const reply = await op<LaneItemsReply>('lane.items', { lane, limit: FULL_ITEMS });
+        if (selectedRef.current === lane) transcript.replace(reply);
+      }),
+    [transcript],
+  );
+  const refreshTail = useMemo(
+    () =>
+      coalesce(async () => {
+        const lane = selectedRef.current;
+        if (lane === null) return;
+        const reply = await op<LaneItemsReply>('lane.items', { lane, limit: TAIL_ITEMS });
+        if (selectedRef.current === lane) transcript.mergeTail(reply);
+      }),
+    [transcript],
+  );
+
+  // The desktop rows paint in the user's own theme; re-read when the tab returns.
+  const refreshTheme = useMemo(
+    () =>
+      coalesce(async () => {
+        applyKryptonThemePayload(await op<GalleryThemePayload>('app.theme'));
       }),
     [],
   );
@@ -210,7 +223,10 @@ export function HarnessWebApp(): JSX.Element {
     (message: SseMessage): void => {
       const fail = (error: unknown): void => reportRef.current(error);
       if (message.event === 'ready' || message.event === 'gap') {
-        if (message.event === 'ready') setLink('live');
+        if (message.event === 'ready') {
+          setLink('live');
+          refreshTheme().catch(fail);
+        }
         refreshRoster()
           .then(() => Promise.all([refreshTranscript(), refreshPermissions(), refreshDiffStats()]))
           .catch(fail);
@@ -232,26 +248,43 @@ export function HarnessWebApp(): JSX.Element {
       // A finished turn is when the counts move (spec 220 refreshes on lane idle too).
       if (event.kind === 'stop') refreshDiffStats().catch(fail);
       if (event.lane === null || event.lane !== selectedRef.current) return;
-      const text = streamText(event);
-      if (text !== null) {
-        setView((current) => appendChunk(current, event.kind, text));
+      const chunk = chunkTarget(event.kind, event.payload);
+      if (chunk) {
+        // A stream that started after the last snapshot has no row yet: read the tail.
+        if (!transcript.appendChunk(chunk.kind, chunk.text)) refreshTail().catch(fail);
         return;
       }
-      if (streamNeedsSnapshot(event.kind) || event.kind === 'tool_call') refreshTranscript().catch(fail);
+      if (event.kind === 'stop') {
+        refreshTail()
+          .then(() => transcript.sealLive())
+          .catch(fail);
+      } else if (streamNeedsSnapshot(event.kind) || event.kind === 'tool_call' || event.kind === 'tool_call_update') {
+        refreshTail().catch(fail);
+      }
       if (event.kind === 'permission_request' || event.kind === 'permission_resolved' || event.kind === 'status') {
         refreshPermissions().catch(fail);
       }
     },
-    [refreshDiffStats, refreshPermissions, refreshRoster, refreshTranscript, reportRef],
+    [refreshDiffStats, refreshPermissions, refreshRoster, refreshTail, refreshTheme, refreshTranscript, reportRef, transcript],
   );
   const onMessageRef = useLatest(onMessage);
 
   // First load, then a fresh transcript whenever the selected lane changes.
   useEffect(() => {
+    refreshTheme().catch((error: unknown) => reportRef.current(error));
     refreshRoster()
       .then(() => refreshDiffStats())
       .catch((error: unknown) => reportRef.current(error));
-  }, [refreshRoster, refreshDiffStats, reportRef]);
+  }, [refreshRoster, refreshDiffStats, refreshTheme, reportRef]);
+
+  // A theme changed in Krypton while the tab was away shows when it returns.
+  useEffect(() => {
+    const sync = (): void => {
+      if (document.visibilityState === 'visible') refreshTheme().catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, [refreshTheme]);
 
   // Edits made outside a lane (a terminal, an editor) emit no event: poll while
   // the page is on screen, stop while it is hidden.
@@ -278,12 +311,12 @@ export function HarnessWebApp(): JSX.Element {
   }, [refreshDiffStats]);
 
   useEffect(() => {
-    setView(EMPTY_VIEW);
+    transcript.clear();
     setPermissions([]);
     if (selected === null) return;
     refreshTranscript().catch((error: unknown) => reportRef.current(error));
     refreshPermissions().catch((error: unknown) => reportRef.current(error));
-  }, [selected, refreshTranscript, refreshPermissions, reportRef]);
+  }, [selected, refreshTranscript, refreshPermissions, reportRef, transcript]);
 
   // The event stream, reconnecting with backoff until the session ends.
   useEffect(() => {
@@ -351,6 +384,22 @@ export function HarnessWebApp(): JSX.Element {
   }, [banner, report]);
 
   const pending = permissions[0] ?? null;
+  const pendingId = pending?.requestId ?? null;
+
+  // The prompt's tool/subject/args come from the transcript's permission row,
+  // which may land after `permission.list` does.
+  useEffect(() => {
+    if (pendingId === null) {
+      setContext(null);
+      return undefined;
+    }
+    const read = (): void => {
+      const next = transcript.permission(pendingId);
+      setContext((current) => (current?.id === next?.id && current?.argsPreview === next?.argsPreview ? current : next));
+    };
+    read();
+    return transcript.subscribe(read);
+  }, [pendingId, transcript]);
 
   const answer = useCallback(
     (action: 'accept' | 'reject'): boolean => {
@@ -401,16 +450,8 @@ export function HarnessWebApp(): JSX.Element {
     { key: 'm', label: 'Change the lane’s model', when: () => lane !== null, run: () => openPicker('model') },
     { key: 'p', label: 'Change the permission mode', when: () => lane !== null, run: () => openPicker('mode') },
     { key: 'x', label: 'Lane actions (restart, close)', when: () => lane !== null, run: () => openPicker('actions') },
-    {
-      key: 'e',
-      label: 'Expand / collapse every step group',
-      when: () => lane !== null,
-      run: () => setExpand((current) => ({ open: !current.open, rev: current.rev + 1 })),
-    },
   ];
   useKeymap(bindings);
-
-  const rows = useMemo(() => displayRows(view), [view]);
 
   return (
     <div className="harness-web">
@@ -474,11 +515,11 @@ export function HarnessWebApp(): JSX.Element {
                   <span className="harness-web__attention">waiting for permission</span>
                 ) : null}
               </div>
-              <Transcript lane={lane.displayName} rows={rows} itemCount={view.items.length} expand={expand} />
+              <Transcript lane={lane.displayName} projectDir={lane.cwd} controller={transcript} />
               {pending ? (
                 <PermissionPrompt
                   pending={pending}
-                  context={permissionContext(view.items, pending.requestId)}
+                  context={context}
                   waiting={permissions.length - 1}
                   answering={answering}
                   onAnswer={(action): void => void answer(action)}

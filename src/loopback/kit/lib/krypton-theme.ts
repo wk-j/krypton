@@ -7,7 +7,7 @@ import type { FullTheme } from '../../../theme';
 import { fetchJson } from './fetch-json';
 
 /** `theme.json` from the loopback server: the app's resolved theme and its font. */
-interface GalleryThemePayload {
+export interface GalleryThemePayload {
   readonly theme: FullTheme;
   readonly font: { readonly family: readonly string[] | string; readonly size: number; readonly line_height: number };
 }
@@ -18,7 +18,11 @@ interface GalleryThemePayload {
  * the component as Krypton draws it. Returns the label the rail shows.
  */
 export async function applyKryptonTheme(url: string): Promise<string> {
-  const payload = await fetchJson<GalleryThemePayload>(url);
+  return applyKryptonThemePayload(await fetchJson<GalleryThemePayload>(url));
+}
+
+/** Spec 412: apply a payload fetched another way (Harness Web reads it with `app.theme`). */
+export function applyKryptonThemePayload(payload: GalleryThemePayload): string {
   const root = document.documentElement;
   for (const [name, value] of Object.entries(themeCssProperties(payload.theme))) {
     root.style.setProperty(name, value);

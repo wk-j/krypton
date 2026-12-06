@@ -174,6 +174,14 @@ export function publishControlEvent(e: {
   text clipped to 32 KiB), sections, retained diffs and artifact redaction, or
   `not_found`. `harness.diff_stat {harnessId}` returns the project's spec 220
   `WorkingDiffStat` (line totals, never diff text), or `null` without a repo.
+- **Spec 412 additions** (read-only, API stays 1.x): `lane.items {lane, limit?}`
+  (1–300, default 120) returns `{items, live, truncated}` — the newest
+  transcript items through an explicit field allowlist
+  (`src/acp/control-transcript-items.ts`: no cached HTML, images, local paths,
+  GenUI or view state; text clipped to 64 KiB, tool output to 32 KiB, the reply
+  to 2 MiB) plus the ids still taking chunks. `app.theme` returns the resolved
+  theme and `[font]` (the component gallery's `theme.json` payload), answered by
+  the control bridge rather than a Harness.
 
 ### Streaming semantics (client contract)
 

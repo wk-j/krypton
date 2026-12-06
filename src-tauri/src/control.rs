@@ -35,6 +35,7 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Stable capability registry shared by HTTP and trusted internal adapters.
 pub const ADVERTISED_OPERATIONS: &[&str] = &[
     "harness.list",
+    "app.theme",
     "harness.create",
     "harness.diff_stat",
     "lane.list",
@@ -47,6 +48,7 @@ pub const ADVERTISED_OPERATIONS: &[&str] = &[
     "lane.send",
     "lane.cancel",
     "lane.transcript",
+    "lane.items",
     "lane.tool_detail",
     "permission.list",
     "permission.resolve",
