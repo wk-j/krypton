@@ -1325,6 +1325,11 @@ fn run_shell_blocking(id: &str, command: &str, cwd: Option<&str>) -> Result<Stri
 
     let mut cmd = std::process::Command::new("sh");
     cmd.arg("-c").arg(command);
+    // A Finder/Dock launch gets a sparse PATH; use the login-shell env so
+    // user-installed tools (e.g. ~/.local/bin) resolve like in a terminal.
+    for (k, v) in crate::pty::login_env_pairs() {
+        cmd.env(k, v);
+    }
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
