@@ -36,6 +36,7 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
 pub const ADVERTISED_OPERATIONS: &[&str] = &[
     "harness.list",
     "harness.create",
+    "harness.diff_stat",
     "lane.list",
     "lane.spawn",
     "lane.close",

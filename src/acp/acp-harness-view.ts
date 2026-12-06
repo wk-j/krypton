@@ -233,6 +233,7 @@ import {
 } from './harness-directory';
 import { publishControlEvent, type ControlEventKind } from './control-publish';
 import { toolDetail, toolSummary } from './control-tool-detail';
+import type { WorkingDiffStat } from '../window-footer-diff-stat';
 import type { ControlCaller, TelegramControlCaller } from './control-types';
 import { parseMentionFanOut } from './mention-parse';
 import {
@@ -2419,6 +2420,8 @@ export class AcpHarnessView implements ContentView {
       if (had) this.persistIssueBindings();
       return { ok: had };
     }
+    // spec 411: the project's working-tree line counts (spec 220), for Harness Web.
+    if (operation === 'harness.diff_stat') return this.controlDiffStat();
     const lane = this.controlLane(params);
     switch (operation) {
       case 'lane.commands':
@@ -2567,6 +2570,27 @@ export class AcpHarnessView implements ContentView {
         return { cleared: true, lane: lane.displayName };
       default:
         throw controlError('unsupported_operation', `unsupported operation: ${operation}`);
+    }
+  }
+
+  /** spec 411: `harness.diff_stat` — the spec 220 counts for this Harness's
+   *  project (an SSH Harness asks its runtime), or null when there is no repo. */
+  private async controlDiffStat(): Promise<WorkingDiffStat | null> {
+    const cwd = this.projectDir;
+    if (!cwd) return null;
+    try {
+      if (this.remoteRuntimeId) {
+        return await invoke<WorkingDiffStat>('remote_harness_request', {
+          runtimeId: this.remoteRuntimeId,
+          method: 'diff_stat',
+          params: { cwd },
+        });
+      }
+      return await invoke<WorkingDiffStat>('working_diff_stat', { cwd });
+    } catch (error) {
+      // `not a git repository` / no HEAD: the badge has nothing to say.
+      console.debug('[acp-harness] diff stat unavailable', error);
+      return null;
     }
   }
 

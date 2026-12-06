@@ -3,6 +3,7 @@
 > Status: Implemented
 > Date: 2026-12-06
 > Milestone: M-ACP — Harness convergence
+> Amended (2026-12-06): working-tree diff stat — see [Diff stat](#diff-stat-amendment).
 
 ## Problem
 
@@ -28,7 +29,8 @@ Add four capabilities to the same page, behind the same proxy:
    mode (`lane.permission_mode`), restart (`lane.restart`), close (`lane.close`).
    Close, restart and `bypass` each need an in-page confirmation.
 
-`WEB_OPERATIONS` grows from 5 to 13. ADR-0033 records why that is acceptable.
+`WEB_OPERATIONS` grows from 5 to 13 (14 with the diff-stat amendment). ADR-0033
+records why that is acceptable.
 
 ## Research
 
@@ -222,6 +224,26 @@ unchanged. The `KbdHints` strip shows `a`/`r` only while a permission is pending
 - **ConfirmDialog**: overlay (kit `overlay.css`, `useModal`) with the action
   text ("Close Claude-1? Its session ends." / "Switch Claude-1 to bypass? Tools
   run without asking."), **Confirm (Enter)** and **Cancel (Esc)**.
+
+### Diff stat (amendment)
+
+The page shows each project's uncommitted line volume, as Krypton's window
+status bar does (spec 220: working tree against `HEAD`, staged + unstaged +
+untracked).
+
+- **API**: `harness.diff_stat { harnessId }` → spec 220's `WorkingDiffStat`
+  (`repoRoot`, `files`, `added`, `removed`, `truncated`), or `null` when the
+  project is not a git repo. The Harness answers through the same backend call
+  as the status bar (`working_diff_stat`, or `remote_harness_request diff_stat`
+  for an SSH Harness). It is read-only, returns totals and never diff text.
+- **Refresh**: on load, on `ready`/`gap`, when the roster's Harness set changes,
+  on every `stop` event, and every 4 s while the page is visible (spec 220's
+  cadence; paused while the tab is hidden). One request per open Harness, at
+  most one round in flight.
+- **UI**: `DiffStat` (`src/web/diff-stat.tsx`) reuses `diffStatBadge`, so
+  formatting (`+1.2k`) and the title (`… across N files`, partial-count caveat)
+  match the status bar. It shows in the status line after the lane status and on
+  each roster row after the project. A clean tree shows nothing.
 
 ## Edge Cases
 

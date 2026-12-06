@@ -35,6 +35,7 @@ use tokio::net::TcpListener;
 /// Harness creation and attention stay in Krypton.
 const WEB_OPERATIONS: &[&str] = &[
     "harness.list",
+    "harness.diff_stat",
     "lane.list",
     "lane.transcript",
     "lane.send",
@@ -809,6 +810,7 @@ mod tests {
         let (upstream, seen) = mock_control().await;
         let port = start_proxy(upstream, Assets::Dev("http://localhost:1420".into())).await;
         let added = [
+            "harness.diff_stat",
             "lane.tool_detail",
             "permission.list",
             "permission.resolve",

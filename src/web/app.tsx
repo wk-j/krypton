@@ -18,9 +18,11 @@ import { RosterList } from '../loopback/kit/roster';
 import type { KeyBinding } from '../loopback/kit/lib/keymap';
 
 import { streamChangesRoster, streamNeedsSnapshot, streamText } from '../acp/lane-stream';
+import type { WorkingDiffStat } from '../window-footer-diff-stat';
 import { op, OperationError, parseStreamEvent, SessionEndedError, streamEvents } from './api';
 import type { SseMessage } from './api';
 import { Composer } from './composer';
+import { DiffStat } from './diff-stat';
 import { useLaneControls } from './lane-controls';
 import type { PickerKind } from './lane-controls';
 import { PermissionPrompt } from './permission';
@@ -31,6 +33,7 @@ import {
   coalesce,
   displayRows,
   EMPTY_VIEW,
+  harnessIds,
   isBusy,
   permissionContext,
   pickLane,
@@ -43,6 +46,8 @@ import type { ExpandSignal } from './transcript';
 type Link = 'connecting' | 'live' | 'reconnecting' | 'ended';
 
 const RETRY_FIRST_MS = 1000;
+/** Same cadence as Krypton's own status-bar readout (spec 220 `DIFF_STAT_POLL_MS`). */
+const DIFF_STAT_POLL_MS = 4000;
 const RETRY_MAX_MS = 5000;
 
 const LINK_LABEL: Record<Link, string> = {
@@ -89,7 +94,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function LaneItem({ lane }: { lane: LaneRow }): JSX.Element {
+function LaneItem({ lane, stat }: { lane: LaneRow; stat: WorkingDiffStat | null | undefined }): JSX.Element {
   return (
     <div className="harness-web__lane">
       <div className="harness-web__lane-head">
@@ -98,7 +103,10 @@ function LaneItem({ lane }: { lane: LaneRow }): JSX.Element {
         {lane.queueDepth > 0 ? <Chip text={`queue ${lane.queueDepth}`} title="Prompts waiting" /> : null}
         {lane.remote ? <Chip text="remote" muted /> : null}
       </div>
-      <span className="harness-web__lane-sub">{`${lane.status} · ${projectLabel(lane.cwd)}`}</span>
+      <span className="harness-web__lane-sub">
+        <span className="harness-web__lane-where">{`${lane.status} · ${projectLabel(lane.cwd)}`}</span>
+        <DiffStat stat={stat} />
+      </span>
     </div>
   );
 }
@@ -114,6 +122,7 @@ export function HarnessWebApp(): JSX.Element {
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const [answering, setAnswering] = useState(false);
   const [expand, setExpand] = useState<ExpandSignal>({ open: false, rev: 0 });
+  const [diffStats, setDiffStats] = useState<ReadonlyMap<string, WorkingDiffStat | null>>(new Map());
   const banner = useBanner();
   const composer = useRef<HTMLTextAreaElement>(null);
 
@@ -122,6 +131,7 @@ export function HarnessWebApp(): JSX.Element {
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selected;
   const statusRef = useRef(new Map<string, string>());
+  const harnessRef = useRef<readonly string[]>([]);
 
   const report = useCallback(
     (error: unknown): void => {
@@ -141,6 +151,7 @@ export function HarnessWebApp(): JSX.Element {
       coalesce(async () => {
         const rows = await op<LaneRow[]>('lane.list');
         statusRef.current = new Map(rows.map((row) => [row.displayName, row.status]));
+        harnessRef.current = harnessIds(rows);
         setLanes(rows);
         setLoaded(true);
         const next = pickLane(rows, selectedRef.current);
@@ -159,6 +170,24 @@ export function HarnessWebApp(): JSX.Element {
         if (selectedRef.current !== lane) return;
         const busy = isBusy(statusRef.current.get(lane) ?? '');
         setView((current) => applySnapshot(current, items, busy));
+      }),
+    [],
+  );
+
+  // One `harness.diff_stat` per open Harness; a Harness without a repo reads null.
+  const refreshDiffStats = useMemo(
+    () =>
+      coalesce(async () => {
+        const ids = harnessRef.current;
+        const stats = await Promise.all(
+          ids.map((harnessId) =>
+            op<WorkingDiffStat | null>('harness.diff_stat', { harnessId }).catch((error: unknown) => {
+              if (error instanceof SessionEndedError) throw error;
+              return null;
+            }),
+          ),
+        );
+        setDiffStats(new Map(ids.map((id, index) => [id, stats[index]])));
       }),
     [],
   );
@@ -183,7 +212,7 @@ export function HarnessWebApp(): JSX.Element {
       if (message.event === 'ready' || message.event === 'gap') {
         if (message.event === 'ready') setLink('live');
         refreshRoster()
-          .then(() => Promise.all([refreshTranscript(), refreshPermissions()]))
+          .then(() => Promise.all([refreshTranscript(), refreshPermissions(), refreshDiffStats()]))
           .catch(fail);
         return;
       }
@@ -198,8 +227,10 @@ export function HarnessWebApp(): JSX.Element {
         }
         refreshRoster().catch(fail);
       } else if (streamChangesRoster(event.kind)) {
-        refreshRoster().catch(fail);
+        refreshRoster().then(() => refreshDiffStats()).catch(fail);
       }
+      // A finished turn is when the counts move (spec 220 refreshes on lane idle too).
+      if (event.kind === 'stop') refreshDiffStats().catch(fail);
       if (event.lane === null || event.lane !== selectedRef.current) return;
       const text = streamText(event);
       if (text !== null) {
@@ -211,14 +242,40 @@ export function HarnessWebApp(): JSX.Element {
         refreshPermissions().catch(fail);
       }
     },
-    [refreshPermissions, refreshRoster, refreshTranscript, reportRef],
+    [refreshDiffStats, refreshPermissions, refreshRoster, refreshTranscript, reportRef],
   );
   const onMessageRef = useLatest(onMessage);
 
   // First load, then a fresh transcript whenever the selected lane changes.
   useEffect(() => {
-    refreshRoster().catch((error: unknown) => reportRef.current(error));
-  }, [refreshRoster, reportRef]);
+    refreshRoster()
+      .then(() => refreshDiffStats())
+      .catch((error: unknown) => reportRef.current(error));
+  }, [refreshRoster, refreshDiffStats, reportRef]);
+
+  // Edits made outside a lane (a terminal, an editor) emit no event: poll while
+  // the page is on screen, stop while it is hidden.
+  useEffect(() => {
+    let timer: number | null = null;
+    const tick = (): void => {
+      refreshDiffStats().catch(() => undefined);
+    };
+    const sync = (): void => {
+      if (document.visibilityState === 'hidden') {
+        if (timer !== null) window.clearInterval(timer);
+        timer = null;
+      } else if (timer === null) {
+        tick();
+        timer = window.setInterval(tick, DIFF_STAT_POLL_MS);
+      }
+    };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [refreshDiffStats]);
 
   useEffect(() => {
     setView(EMPTY_VIEW);
@@ -376,8 +433,8 @@ export function HarnessWebApp(): JSX.Element {
             items={lanes}
             selected={selected}
             itemKey={(row) => row.displayName}
-            deps={(row) => [row.status, row.queueDepth, row.remote, row.cwd]}
-            render={(row) => <LaneItem lane={row} />}
+            deps={(row) => [row.status, row.queueDepth, row.remote, row.cwd, diffStats.get(row.harnessId)]}
+            render={(row) => <LaneItem lane={row} stat={diffStats.get(row.harnessId)} />}
             onSelect={(row) => setSelected(row.displayName)}
             onOpen={() => composer.current?.focus()}
             empty={loaded ? 'No lanes' : 'Loading lanes…'}
@@ -396,6 +453,7 @@ export function HarnessWebApp(): JSX.Element {
               <div className="harness-web__status">
                 <span className="harness-web__status-name">{lane.displayName}</span>
                 <Pill label={status} tone={statusTone(status)} />
+                <DiffStat stat={diffStats.get(lane.harnessId)} />
                 <Button
                   label={lane.modelName ?? 'model'}
                   variant="ghost"

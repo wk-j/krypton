@@ -269,10 +269,9 @@ loopback-origin surfaces, which are a different origin.
   already there.
 - **Status line** (`.harness-web__status`): lane status, model, permission
   mode. `needs_permission` reads "waiting for permission — answer in Krypton".
-- **Composer** (`.harness-web__composer`): a textarea plus kit buttons for
-  mouse users (**Send**, which reads **Queue** while the lane is busy, and
-  **Cancel** while a turn runs). It is disabled while the lane is `starting`,
-  `error` or `stopped`.
+- **Composer** (`.harness-web__composer`): a textarea that sends on `Enter`
+  (no Send button; an `Enter send` key cap sits inside the box) plus a kit **Cancel** button while a
+  turn runs. It is disabled while the lane is `starting`, `error` or `stopped`.
 - **Connection pill** in the header: `connecting`, `live`, `reconnecting`,
   `session ended`. Losing the stream shows a "Connection to Krypton lost —
   retrying" banner and reconnects with a 1 s → 5 s backoff.

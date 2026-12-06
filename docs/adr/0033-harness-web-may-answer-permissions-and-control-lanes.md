@@ -14,7 +14,7 @@ markdown, permission answers, tool-call detail and lane controls.
 
 ## Decision
 
-`WEB_OPERATIONS` adds `lane.tool_detail`, `permission.list`,
+`WEB_OPERATIONS` adds `lane.tool_detail`, `harness.diff_stat` (line totals only), `permission.list`,
 `permission.resolve`, `lane.models`, `lane.model`, `lane.permission_mode`,
 `lane.restart` and `lane.close`. Agent markdown renders as React elements built
 from `marked.lexer()` tokens.
@@ -49,7 +49,8 @@ is the same user who can answer these prompts in Krypton.
 
 ## Consequences
 
-- The control API gains one read-only operation, `lane.tool_detail`, and an
+- The control API gains two read-only operations, `lane.tool_detail` and
+  `harness.diff_stat`, and an
   additive `tool` summary on `lane.transcript` items. API version stays 1.x.
 - ADR-0032's statement that "permission prompts still have to be answered in
   Krypton" no longer holds. Ask-user questions and elicitations still do.

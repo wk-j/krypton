@@ -172,7 +172,8 @@ export function publishControlEvent(e: {
   `tool: {kind, subject, status, exitCode} | null`, and the read-only
   `lane.tool_detail {lane, id}` returns one tool call's command, output (each
   text clipped to 32 KiB), sections, retained diffs and artifact redaction, or
-  `not_found`.
+  `not_found`. `harness.diff_stat {harnessId}` returns the project's spec 220
+  `WorkingDiffStat` (line totals, never diff text), or `null` without a repo.
 
 ### Streaming semantics (client contract)
 

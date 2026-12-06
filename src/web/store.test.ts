@@ -8,6 +8,7 @@ import {
   coalesce,
   displayRows,
   EMPTY_VIEW,
+  harnessIds,
   permissionContext,
   pickLane,
   stepLabel,
@@ -191,5 +192,12 @@ describe('spec 411 helpers', () => {
     const items: WebTranscriptItem[] = [item('a', 'assistant', 'hi'), { ...item('p', 'permission'), permission }];
     expect(permissionContext(items, 7)).toEqual(permission);
     expect(permissionContext(items, 8)).toBeNull();
+  });
+});
+
+describe('harnessIds', () => {
+  it('lists each Harness once, in roster order', () => {
+    const rows = [lane('A', 'idle'), { ...lane('B', 'idle'), harnessId: 'h2' }, lane('C', 'busy')];
+    expect(harnessIds(rows)).toEqual(['h1', 'h2']);
   });
 });

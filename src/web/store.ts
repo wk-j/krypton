@@ -257,6 +257,11 @@ export function stepLabel(step: StepRow): string {
   return [tool.kind, tool.subject, outcome].filter(Boolean).join(' · ');
 }
 
+/** The distinct Harnesses behind the roster, in roster order (`harness.diff_stat` is per Harness). */
+export function harnessIds(lanes: readonly LaneRow[]): string[] {
+  return [...new Set(lanes.map((lane) => lane.harnessId))];
+}
+
 /** `~/a/b/c` → `b / c`: enough to tell projects apart in a narrow column. */
 export function projectLabel(cwd: string | null): string {
   if (!cwd) return 'no project';
