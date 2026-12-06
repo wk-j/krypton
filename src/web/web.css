@@ -67,6 +67,15 @@
 
   .harness-web__label { color: var(--muted); font: 600 11px var(--mono); letter-spacing: .04em; }
 
+  .harness-web__processing {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    color: var(--fg);
+    font: 13px/1.6 var(--mono);
+  }
+
   .harness-web__composer {
     display: flex;
     align-items: flex-end;

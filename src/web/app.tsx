@@ -525,6 +525,12 @@ export function HarnessWebApp(): JSX.Element {
                   onAnswer={(action): void => void answer(action)}
                 />
               ) : null}
+              {status === 'busy' && link === 'live' ? (
+                <div className="harness-web__processing" role="status">
+                  <Dot state="add" />
+                  <span>Processing…</span>
+                </div>
+              ) : null}
               <Composer
                 lane={lane.displayName}
                 draft={draft}

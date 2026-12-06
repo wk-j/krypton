@@ -200,6 +200,7 @@ No new keys. `e` (expand all activity) is removed: tool rows draw their output i
 - The transcript stage paints in Krypton Console (`DESIGN.md`) from the theme `app.theme` returns. This is the same split the spec 381 gallery uses.
 - Auto-scroll sticks to the bottom unless the user has scrolled up, as today.
 - Desktop hint legends that a row paints (for example the execution hint) are hidden with one rule scoped to `.harness-web__stage`, because the web has no hint mode.
+- While the selected lane is `busy` and the event stream is live, a steady green lamp with `Processing…` sits above the composer, even before any transcript chunk arrives. It disappears when the lane leaves `busy` or the stream disconnects; permission and peer waits keep their distinct status labels.
 
 ### Implementation notes (deviations from the approved text)
 
