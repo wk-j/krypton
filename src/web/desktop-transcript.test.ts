@@ -132,6 +132,49 @@ describe('DesktopTranscript', () => {
     open.mockRestore();
   });
 
+  it('draws follow-ups that arrive after the reply sealed, and reports clicks', () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    const picks: unknown[] = [];
+    view = new DesktopTranscript(host, { projectDir: '/repo', onFollowUp: (pick) => picks.push(pick) });
+    view.replace(reply([{ id: 'a1', kind: 'assistant', text: 'done' }]));
+    const node = host.querySelector('.acp-harness__lane-body > *');
+    expect(host.querySelector('.acp-harness__followups')).toBeNull();
+
+    const followUps = [
+      { followUpKind: 'prompt' as const, label: 'add test', target: 'Add a GreenMail test', hintLabel: null },
+      { followUpKind: 'run' as const, label: 'build', target: 'npm run build', hintLabel: null },
+    ];
+    view.mergeTail(reply([{ id: 'a1', kind: 'assistant', text: 'done', followUps }]));
+    expect(host.querySelector('.acp-harness__lane-body > *')).toBe(node);
+    expect(host.querySelector('.acp-harness__followups')?.textContent).toContain('Add a GreenMail test');
+    expect(view.latestFollowUps()).toHaveLength(2);
+
+    host.querySelector<HTMLElement>('[data-follow-up-index="0"]:not([data-follow-up-paste])')?.click();
+    host.querySelector<HTMLElement>('[data-follow-up-paste]')?.click();
+    expect(picks).toEqual([
+      { action: followUps[0], paste: false },
+      { action: followUps[0], paste: true },
+    ]);
+  });
+
+  it('offers the newest question row while it can still be answered', () => {
+    mount();
+    const question = {
+      requestId: 3, questions: [{ question: 'Go?', options: [] }], questionIndex: 0, optionIndex: 0,
+      selected: [[]], otherDraft: '', otherFocused: false, decision: 'pending' as const, wire: 'grok' as const,
+    };
+    view.replace(reply([{ id: 'q1', kind: 'question', text: 'Go?', question }]));
+    expect(view.pendingQuestion()?.requestId).toBe(3);
+    view.replace(reply([
+      { id: 'q1', kind: 'question', text: 'Go?', question },
+      { id: 'q2', kind: 'question', text: 'Go?', question: { ...question, requestId: 4, decision: 'skipped' as const } },
+    ]));
+    expect(view.pendingQuestion()).toBeNull();
+    view.replace(reply([{ id: 'q1', kind: 'question', text: 'Go?', question: { ...question, decision: 'failed' as const } }]));
+    expect(view.pendingQuestion()?.requestId).toBe(3);
+  });
+
   it('finds the permission row for a pending request', () => {
     mount();
     const permission = {

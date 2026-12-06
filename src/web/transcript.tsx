@@ -10,7 +10,9 @@ import { Island } from '../loopback/kit/island';
 
 import type { LaneItemsReply } from '../acp/control-transcript-items';
 import { DesktopTranscript } from './desktop-transcript';
-import type { LiveIds } from './desktop-transcript';
+import type { FollowUpPick, LiveIds } from './desktop-transcript';
+import type { FollowUpAction } from '../acp/assist/types';
+import type { QuestionPayload } from '../acp/ask-user-question';
 import type { PermissionContext } from './store';
 
 /** Pixels from the bottom that still count as "following the conversation". */
@@ -27,6 +29,13 @@ export class TranscriptController {
   private listener: (() => void) | null = null;
   private readonly subscribers = new Set<() => void>();
   truncated = false;
+  /** What a follow-up button does on this page (set by the app). */
+  followUp: ((pick: FollowUpPick) => void) | null = null;
+
+  /** The newest reply's follow-ups, for the keyboard picker. */
+  latestFollowUps(): readonly FollowUpAction[] {
+    return this.view?.latestFollowUps() ?? [];
+  }
 
   attach(view: DesktopTranscript): void {
     this.view = view;
@@ -87,6 +96,11 @@ export class TranscriptController {
     return this.view?.permission(requestId) ?? null;
   }
 
+  /** Spec 413: the head question the prompt answers, read from the shown rows. */
+  pendingQuestion(): QuestionPayload | null {
+    return this.view?.pendingQuestion() ?? null;
+  }
+
   /** The scroll host's own hook (one at a time). */
   onChange(listener: (() => void) | null): void {
     this.listener = listener;
@@ -134,7 +148,7 @@ export function Transcript({ lane, projectDir, controller }: TranscriptProps): J
   // Island remounts only when `deps` change (a lane switch); projectDir is
   // pushed with setProjectDir above.
   const mount = (host: HTMLDivElement): (() => void) => {
-    const view = new DesktopTranscript(host, { projectDir });
+    const view = new DesktopTranscript(host, { projectDir, onFollowUp: (pick) => controller.followUp?.(pick) });
     controller.attach(view);
     return () => {
       controller.detach(view);

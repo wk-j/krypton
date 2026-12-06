@@ -40,7 +40,7 @@ So bundling the rows, `harness-markdown.ts`, highlight.js and the row stylesheet
 - No row component imports Tauri directly.
 
 **Rows are paint-only.**
-- Desktop interactions belong to `AcpHarnessView`: hint keys, tool expand, the Execution Inspector, GenUI panels, annotations and follow-ups. Rows never own live controls (CLAUDE.md constraint 10).
+- Desktop interactions belong to `AcpHarnessView`: hint keys, tool expand, the Execution Inspector, GenUI panels, annotations and follow-up clicks. Rows never own live controls (CLAUDE.md constraint 10).
 - On the web, interaction stays where spec 411 put it: in web-layer React (`PermissionPrompt`, lane controls).
 - **Tool rows draw their output inline** (sections, diffs, git renderings, execution card). The full retained `ToolPayload` is therefore the detail, and the web no longer needs `lane.tool_detail`.
 
@@ -56,7 +56,7 @@ So bundling the rows, `harness-markdown.ts`, highlight.js and the row stylesheet
 - **`uiFences`:** compiled GenUI.
 - **`svgFences`:** rebuilt from `text` by `decorateSvgFences` at seal.
 - **View state:** `subagentExpanded`, `executionTarget`, `remoteCommandTarget`, stream counters, `resourcesScanned`.
-- **Desktop-only features:** `annotations` and `followUps`.
+- **Desktop-only feature:** `annotations`. (`followUps` was excluded too at first; see Implementation notes.)
 
 **Size bounds already exist.**
 - `HARNESS_TRANSCRIPT_CAP = 300` items per lane.
@@ -215,6 +215,15 @@ No new keys. `e` (expand all activity) is removed: tool rows draw their output i
 - **Agent links:** a click is delegated at the stage. `http`, `https` and `mailto` links open in a new tab (`noopener`). Anything else stays inert, so the page never navigates away.
 - **Theme:** `app.theme` is read again on `ready` and whenever the tab becomes visible.
 - **Bundle size:** `web.js` is 1.4 MB (457 KB gzip). Most of that is highlight.js with every language, the same as on the desktop. Mermaid and its diagram types load as lazy `chunks/`, which the asset extraction already serves.
+- **Follow-ups (spec 323) on the web**, added after the first cut, which had left them off the wire:
+  - **On the wire:** `followUps` is now projected, with `hintLabel` always null, because the hint label belongs to the desktop's hint layer.
+  - **Arrival:** follow-ups arrive seconds after the seal. `patchFollowUps` publishes a new `follow_ups` control event (`{ itemId }`), and the page re-reads the tail on it.
+  - **Rendering:** the row's rail is synced alone through `AssistantRow.syncFollowUps()`, the same call the desktop makes, so the sealed row is not repainted.
+  - **What a click does, delegated at the stage:**
+    - `prompt` sends to the lane (`lane.send`); its paste icon fills the composer instead.
+    - `open` opens an http(s) URL in a new tab.
+    - `run` copies the command, because the web cannot run it.
+  - **Keyboard:** `f` opens the shared Switcher with the latest reply's follow-ups. A prompt is listed twice: once to send, once to paste.
 - **Tests added:** `harness-markdown-sanitize.test.ts`, `control-transcript-items.test.ts` and `src/web/desktop-transcript.test.ts`.
 
 ## Edge Cases
@@ -238,9 +247,9 @@ None. Resolved while writing:
 
 ## Out of Scope
 
-- GenUI panels, the Execution Inspector, annotations, follow-ups and hint mode on the web.
+- GenUI panels, the Execution Inspector, annotations and hint mode on the web.
 - Images in the transcript (`resolveLocalImages` stays false; no image bytes on the wire).
-- Answering questions (`question` rows) from the web. They paint, but are answered in Krypton.
+- Answering questions (`question` rows) from the web. Spec 413 adds this with a separate prompt; the rows stay display-only.
 - **Other desktop surfaces that assign `md.parse()` to `innerHTML`** follow the same unsanitised pattern under `"csp": null`: `agent-view.ts`, `inline-ai.ts`, `file-manager-ai.ts`, `markdown-view-ai.ts`, `markdown-view.ts` and `review-board/render.ts`. `markdownToSafeHtml` is the fix for them too, but that is a separate change.
 - Lane chrome (header, footer, rail) from the desktop. The web keeps its own roster and status line.
 

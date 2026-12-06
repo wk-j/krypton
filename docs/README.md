@@ -55,6 +55,7 @@ Listed by spec number. Older specs remain in this directory.
 | 410 | [Harness Web](./0410-harness-web.md) |
 | 411 | [Harness Web v2: Markdown, Permissions, Tool Detail, Lane Controls](./0411-harness-web-v2.md) |
 | 412 | [Harness Web Desktop Transcript](./0412-harness-web-desktop-transcript.md) |
+| 413 | [Harness Web Questions](./0413-harness-web-questions.md) |
 
 ## ADRs (34)
 
@@ -94,6 +95,7 @@ Listed by spec number. Older specs remain in this directory.
 | 32 | [Harness Web is a React app on its own origin, behind a proxy that holds the control token](./adr/0032-harness-web-is-a-react-app-on-its-own-origin.md) |
 | 33 | [Harness Web may answer permissions, control lanes and render markdown](./adr/0033-harness-web-may-answer-permissions-and-control-lanes.md) |
 | 34 | [Harness Web renders the desktop transcript rows](./adr/0034-harness-web-renders-the-desktop-transcript-rows.md) |
+| 35 | [Harness Web may answer agent questions](./adr/0035-harness-web-may-answer-agent-questions.md) |
 
 ## Also
 

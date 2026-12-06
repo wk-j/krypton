@@ -152,6 +152,7 @@ import {
   createAskUserCardState,
   payloadFromCard,
   questionActionsHint,
+  replyFromAnswers,
   type AskUserQuestion,
   type AskUserReply,
 } from './ask-user-question';
@@ -2569,6 +2570,28 @@ export class AcpHarnessView implements ContentView {
         }
         await this.resolvePermission(lane, action, false);
         return { resolved: true, requestId, action };
+      }
+      case 'question.answer': {
+        // spec 413: a complete answer for the head question, validated against
+        // the questions Krypton holds, then the card's own resolve path.
+        const requestId = requiredNumber(params, 'requestId');
+        const index = lane.pendingQuestions.findIndex((ask) => ask.requestId === requestId);
+        if (index < 0) throw controlError('question_not_found', `question not found: ${requestId}`);
+        if (index !== 0) throw controlError('conflict', 'only the oldest pending question can be answered');
+        const ask = lane.pendingQuestions[0];
+        const raw = params.reply;
+        const kind = raw && typeof raw === 'object' ? (raw as { kind?: unknown }).kind : undefined;
+        let answers: readonly (readonly string[])[] | 'skip';
+        if (kind === 'skip') answers = 'skip';
+        else if (kind === 'accept' && Array.isArray((raw as { answers?: unknown }).answers)) {
+          answers = (raw as { answers: string[][] }).answers;
+        } else {
+          throw controlError('invalid_request', 'reply must be { kind: "accept", answers } or { kind: "skip" }');
+        }
+        const reply = replyFromAnswers(ask.questions, ask.wire, answers);
+        if (typeof reply === 'string') throw controlError('invalid_request', reply);
+        await this.resolveAskUser(lane, reply);
+        return { answered: true, requestId, decision: answers === 'skip' ? 'skipped' : 'accepted' };
       }
       case 'memory.get':
         // spec 293: the handoff BOUND to this live lane (ADR-0023), not a lane slot.
@@ -9356,6 +9379,7 @@ export class AcpHarnessView implements ContentView {
     lane.pendingQuestions = lane.pendingQuestions.filter((ask) => {
       if (ask.wire !== 'grok') return true;
       this.markQuestionClosed(ask, 'skipped');
+      this.publishStream(lane, 'question_resolved', { requestId: ask.requestId });
       return false;
     });
     this.queueQuestion(lane, { requestId, wire: 'grok', questions, toolCallId, card: createAskUserCardState(questions) });
@@ -9403,6 +9427,8 @@ export class AcpHarnessView implements ContentView {
     const item = this.appendTranscript(lane, 'question', head.questions[0]?.question || 'question');
     item.question = payloadFromCard(head.requestId, head.questions, head.card, head.wire);
     head.transcriptItem = item;
+    // spec 413: Harness Web re-reads the tail and opens its question prompt.
+    this.publishStream(lane, 'question_request', { requestId: head.requestId });
   }
 
   private syncAskUserCard(ask: HarnessAskUser): void {
@@ -9427,6 +9453,7 @@ export class AcpHarnessView implements ContentView {
   private abandonPendingQuestions(lane: HarnessLane): void {
     for (const ask of lane.pendingQuestions.splice(0)) {
       this.markQuestionClosed(ask, ask.wire === 'elicitation' ? 'cancelled' : 'skipped');
+      this.publishStream(lane, 'question_resolved', { requestId: ask.requestId });
       if (lane.client) void lane.client.respondQuestion(ask, { kind: 'cancel' });
     }
   }
@@ -9445,6 +9472,7 @@ export class AcpHarnessView implements ContentView {
         this.markQuestionClosed(ask, ask.wire === 'elicitation' ? 'declined' : 'skipped');
       }
     }
+    this.publishStream(lane, 'question_resolved', { requestId: ask.requestId });
     this.mountHeadQuestion(lane);
     if (
       lane.pendingQuestions.length === 0
@@ -9465,6 +9493,8 @@ export class AcpHarnessView implements ContentView {
         ask.transcriptItem.question.decision = 'failed';
         ask.transcriptItem.question.decisionLabel = 'failed';
       }
+      // Still the head and still answerable: the web prompt comes back.
+      this.publishStream(lane, 'question_request', { requestId: ask.requestId });
       this.appendNotice(lane, {
         source: 'ask', action: 'reply failed', tone: 'fault', subject: String(e),
       }, `ask reply failed: ${String(e)}`);
@@ -10288,6 +10318,7 @@ export class AcpHarnessView implements ContentView {
   /** Spec 323: a reply's follow-ups changed — sync that row's rail alone. An
    *  unmounted row (another lane, outside the window) paints it on mount. */
   private patchFollowUps(lane: HarnessLane, itemId: string): void {
+    this.publishStream(lane, 'follow_ups', { itemId });
     if (lane.id !== this.activeLaneId) return;
     this.rowFor(itemId)?.syncFollowUps();
   }

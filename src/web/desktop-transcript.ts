@@ -16,9 +16,11 @@ import { createTranscriptRow } from '../acp/components/transcript/rows';
 import type { RowProps, TranscriptRow } from '../acp/components/transcript-row';
 import { disposeList, listComponent, reconcile } from '../ui/list';
 import { agentLinkOpenAction } from '../acp/harness-markdown';
+import { ensureHarnessSymbolDefs } from '../acp/harness-icons';
 import { PROJECTED_FIELDS } from '../acp/control-transcript-items';
 import type { LaneItemsReply, WireItem } from '../acp/control-transcript-items';
 import type { HarnessTranscriptItem } from '../acp/harness-view-types';
+import type { FollowUpAction } from '../acp/assist/types';
 
 export type LiveIds = LaneItemsReply['live'];
 type LiveKind = keyof LiveIds;
@@ -54,23 +56,37 @@ function same(a: unknown, b: unknown): boolean {
  * `svgFences`, …) are never on the wire and survive. A live row that is ahead
  * of the snapshot (chunks that arrived after it was taken) keeps its text.
  */
-export function mergeItem(local: HarnessTranscriptItem, snapshot: WireItem, live: boolean): void {
+export function mergeItem(local: HarnessTranscriptItem, snapshot: WireItem, live: boolean): Set<string> {
   const target = local as unknown as Record<string, unknown>;
   const source = snapshot as unknown as Record<string, unknown>;
+  const changed = new Set<string>();
   for (const field of PROJECTED_FIELDS) {
     if (field === 'id') continue;
     if (field === 'text' && live && local.text.length > snapshot.text.length && local.text.startsWith(snapshot.text)) continue;
     const next = source[field];
     if (next === undefined) {
-      if (field in target) delete target[field];
+      if (field in target) {
+        delete target[field];
+        changed.add(field);
+      }
     } else if (!same(target[field], next)) {
       target[field] = next;
+      changed.add(field);
     }
   }
+  return changed;
+}
+
+/** A follow-up button the reader pressed (spec 323): `paste` is the prompt's paste icon. */
+export interface FollowUpPick {
+  readonly action: FollowUpAction;
+  readonly paste: boolean;
 }
 
 export interface DesktopTranscriptOptions {
   readonly projectDir: string | null;
+  /** A follow-up button was pressed; the page decides what that does on the web. */
+  readonly onFollowUp?: (pick: FollowUpPick) => void;
 }
 
 export class DesktopTranscript {
@@ -82,9 +98,14 @@ export class DesktopTranscript {
   /** Ids already painted once; a row enters (isNew) only on its first paint after history. */
   private readonly seen = new Set<string>();
   private projectDir: string | null;
+  private readonly onFollowUp: ((pick: FollowUpPick) => void) | null;
 
   constructor(host: HTMLElement, options: DesktopTranscriptOptions) {
     this.projectDir = options.projectDir;
+    this.onFollowUp = options.onFollowUp ?? null;
+    // Row icons (tool glyphs, follow-up glyphs, backend logos) are `<use href>`
+    // into one document-level sprite of fixed SVG; the desktop installs it at boot.
+    ensureHarnessSymbolDefs();
     this.root = document.createElement('div');
     this.root.className = 'acp-harness harness-web__desktop';
     this.body = document.createElement('div');
@@ -133,16 +154,32 @@ export class DesktopTranscript {
     }
     const byId = new Map(this.items.slice(start).map((item) => [item.id, item]));
     const liveIds = new Set(Object.values(reply.live).filter((id): id is string => id !== null));
+    const followUpsMoved: string[] = [];
     const tail = reply.items.map((snapshot): HarnessTranscriptItem => {
       const local = byId.get(snapshot.id);
       if (!local) return { ...snapshot } as HarnessTranscriptItem;
-      mergeItem(local, snapshot, liveIds.has(snapshot.id));
+      if (mergeItem(local, snapshot, liveIds.has(snapshot.id)).has('followUps')) followUpsMoved.push(local.id);
       return local;
     });
     // Items inside the tail window that the snapshot dropped (a missed steer) go.
     this.items = [...this.items.slice(0, start), ...tail];
     this.live = reply.live;
     this.render();
+    // Follow-ups arrive after the reply sealed and are not row deps: the row's
+    // rail is synced alone, as the desktop's `patchFollowUps` does.
+    for (const id of followUpsMoved) {
+      const row = this.rowFor(id) as (TranscriptRow & { syncFollowUps?: () => void }) | null;
+      row?.syncFollowUps?.();
+    }
+  }
+
+  /** The newest reply's follow-ups (the `f` picker), newest first among replies that have any. */
+  latestFollowUps(): readonly FollowUpAction[] {
+    for (let index = this.items.length - 1; index >= 0; index--) {
+      const actions = this.items[index].followUps;
+      if (actions && actions.length > 0) return actions;
+    }
+    return [];
   }
 
   /** Append a streamed chunk to its live row. False when no live row is mounted for it. */
@@ -161,6 +198,18 @@ export class DesktopTranscript {
     for (let index = this.items.length - 1; index >= 0; index--) {
       const permission = this.items[index].permission;
       if (permission && permission.id === requestId) return permission;
+    }
+    return null;
+  }
+
+  /** Spec 413: the newest question row while it can still be answered
+   *  (`pending`, or `failed` and re-queued as the head), else null. Only the
+   *  head question ever has a row, so the newest is the one to answer. */
+  pendingQuestion(): HarnessTranscriptItem['question'] | null {
+    for (let index = this.items.length - 1; index >= 0; index--) {
+      const question = this.items[index].question;
+      if (!question) continue;
+      return question.decision === 'pending' || question.decision === 'failed' ? question : null;
     }
     return null;
   }
@@ -224,6 +273,15 @@ export class DesktopTranscript {
   }
 
   private readonly onClick = (event: MouseEvent): void => {
+    const button = (event.target as Element | null)?.closest?.<HTMLElement>('[data-follow-up-index]');
+    if (button && this.root.contains(button)) {
+      event.preventDefault();
+      const id = button.closest<HTMLElement>('[data-msg-id]')?.dataset.msgId;
+      const item = id ? this.items.find((entry) => entry.id === id) : undefined;
+      const action = item?.followUps?.[Number(button.dataset.followUpIndex)];
+      if (action) this.onFollowUp?.({ action, paste: button.dataset.followUpPaste !== undefined });
+      return;
+    }
     const anchor = (event.target as Element | null)?.closest?.('a[href]');
     if (!anchor || !this.root.contains(anchor)) return;
     event.preventDefault();

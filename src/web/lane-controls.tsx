@@ -67,6 +67,8 @@ export interface LaneControls {
   /** An overlay is open (the page's own keys stand down). */
   readonly busy: boolean;
   open(kind: PickerKind, lane: LaneRow): void;
+  /** Show any list in the one shared Switcher (the follow-up picker uses it). */
+  pick(items: readonly SwitcherItem[], placeholder: string): void;
 }
 
 export function useLaneControls({ refresh, report, notify }: LaneControlsOptions): LaneControls {
@@ -182,5 +184,5 @@ export function useLaneControls({ refresh, report, notify }: LaneControlsOptions
       <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />
     </>
   );
-  return { element, busy: items !== null || confirm !== null, open };
+  return { element, busy: items !== null || confirm !== null, open, pick: show };
 }

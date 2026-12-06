@@ -182,6 +182,14 @@ export function publishControlEvent(e: {
   to 2 MiB) plus the ids still taking chunks. `app.theme` returns the resolved
   theme and `[font]` (the component gallery's `theme.json` payload), answered by
   the control bridge rather than a Harness.
+- **Spec 413 addition** (mutating, API stays 1.x): `question.answer {lane,
+  requestId, reply}` answers the lane's head ask-user question (spec 229) or
+  form elicitation (spec 279). `reply` is `{kind: 'accept', answers: string[][]}`
+  (the selected labels or typed text per question) or `{kind: 'skip'}` (decline
+  on the elicitation wire). Krypton validates the answer against the questions
+  it holds (`replyFromAnswers` in `src/acp/ask-user-question.ts`) and resolves
+  it as the desktop card would. It returns `{answered, requestId, decision}`.
+  Errors: `question_not_found`, `conflict` (not the head) and `invalid_request`.
 
 ### Streaming semantics (client contract)
 
@@ -244,6 +252,11 @@ The stream additionally carries `lane_opened`, `lane_closed`,
 `lane_session_changed`, `harness_closed`, and `permission_resolved`. These let
 remote clients invalidate stale targets and explain automatic decisions. They
 do not transfer harness authority out of `AcpHarnessView`. See spec 200.
+Since spec 412 it also carries `follow_ups` (`{ itemId }`): a sealed reply's
+spec 323 follow-ups arrived, so a client re-reads that item (`lane.items`).
+Since spec 413 it carries `question_request` and `question_resolved`
+(`{ requestId }`): a head question was mounted (or came back after a failed
+reply), or it was answered, replaced or abandoned. A client re-reads the tail.
 
 ### Configuration
 

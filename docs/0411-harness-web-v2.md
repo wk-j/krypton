@@ -203,6 +203,12 @@ Every reply → refreshRoster(); errors → banner
 Existing v1 keys (`j`/`k`, `i`, `Enter`, `Shift+Enter`, `Esc`, `Ctrl+C`) are
 unchanged. The `KbdHints` strip shows `a`/`r` only while a permission is pending.
 
+When a new request arrives while focus is in an **empty** composer, focus leaves the
+box so `a`/`r` work at once (no Esc first), and returns when every request is
+answered. A half-written prompt keeps focus: Esc, then `a`/`r`. Either way `a`/`r`
+stay inert for 400 ms after the prompt appears, so a key already on its way cannot
+answer a request the user has not read.
+
 ### UI Changes
 
 - **Markdown**: assistant and thought rows render `<div class="lb-prose
@@ -276,8 +282,8 @@ None. Scope (all four capabilities) was confirmed by the user on 2026-12-06.
 
 ## Out of Scope
 
-- Accept-all / reject-all for the turn, "always allow" rules, ask-user
-  questions and elicitations (still answered in Krypton).
+- Accept-all / reject-all for the turn, "always allow" rules. Ask-user
+  questions and elicitations were added later by spec 413.
 - `lane.spawn`, `lane.new`, `harness.create`, memory, attention, review,
   GitHub operations.
 - Syntax highlighting, images and attachments, editing a sent prompt.

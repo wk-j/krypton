@@ -34,6 +34,9 @@
   }
 
   .harness-web__roster { min-height: 0; overflow: auto; padding: 8px; border-right: 1px solid var(--border); }
+  /* Sidebar hidden (`b`): the transcript takes the full width. */
+  .harness-web__layout--wide { grid-template-columns: minmax(0, 1fr); }
+  .harness-web__roster[hidden] { display: none; }
   .harness-web__roster .lb-roster__item { padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
   .harness-web__roster .lb-roster__item[aria-selected='true'] { border-color: var(--accent); background: var(--tint); }
   .harness-web__lane { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -164,6 +167,76 @@
   }
   .harness-web__permission .harness-web__actions { justify-content: flex-end; }
 
+  /* Spec 413 — the question prompt: the permission prompt's surface, one list inside it. */
+  .harness-web__question {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0 14px 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: var(--tint);
+  }
+  .harness-web__question-head { display: flex; align-items: baseline; gap: 10px; }
+  .harness-web__question-text { flex: 1; color: var(--fg); font: 600 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+  .harness-web__question-failed { color: var(--del); font: 12px var(--mono); }
+  .harness-web__question-detail {
+    max-height: 20vh;
+    overflow: auto;
+    color: var(--text);
+    font: 13px/1.5 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .harness-web__question-options { display: flex; flex-direction: column; overflow: auto; }
+  .harness-web__question-option {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    width: 100%;
+    padding: 5px 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    font: 13px/1.5 var(--mono);
+    text-align: left;
+    cursor: pointer;
+  }
+  .harness-web__question-option:hover:not(:disabled) { background: var(--card); }
+  .harness-web__question-option--cursor { border-color: var(--border); background: var(--card); color: var(--fg); }
+  .harness-web__question-option--on .harness-web__question-label { color: var(--accent); }
+  .harness-web__question-option--on .harness-web__question-key { border-color: var(--accent); color: var(--accent); }
+  .harness-web__question-option:disabled { cursor: default; opacity: .6; }
+  .harness-web__question-key {
+    flex: none;
+    min-width: 1.6em;
+    padding: 0 4px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--muted);
+    font: 600 11px/1.6 var(--mono);
+    text-align: center;
+  }
+  .harness-web__question-key:empty { visibility: hidden; }
+  .harness-web__question-label { overflow-wrap: anywhere; }
+  .harness-web__question-desc { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .harness-web__question-other { display: flex; align-items: center; gap: 10px; }
+  .harness-web__question-input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--fg);
+    font: 13px var(--mono);
+  }
+  .harness-web__question-input:focus { outline: none; border-color: var(--accent); }
+  .harness-web__question-problem { color: var(--del); font: 12px var(--mono); }
+  .harness-web__question .harness-web__actions { justify-content: flex-end; }
+
   .harness-web__status .lb-btn { padding: 2px 8px; font: 12px var(--mono); }
   .harness-web__confirm-body { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
   .harness-web__confirm-text { margin: 0; color: var(--fg); font-size: 14px; line-height: 1.5; }
@@ -173,6 +246,7 @@
     .harness-web { padding: 8px; }
     .harness-web__layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 30vh) minmax(0, 1fr); }
     .harness-web__roster { border-right: 0; border-bottom: 1px solid var(--border); }
+    .harness-web__layout--wide { grid-template-rows: minmax(0, 1fr); }
   }
 }
 

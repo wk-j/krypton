@@ -52,6 +52,7 @@ pub const ADVERTISED_OPERATIONS: &[&str] = &[
     "lane.tool_detail",
     "permission.list",
     "permission.resolve",
+    "question.answer",
     "memory.list",
     "memory.get",
     "memory.clear",

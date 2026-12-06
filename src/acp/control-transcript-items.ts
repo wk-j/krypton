@@ -21,6 +21,7 @@ export const PROJECTED_FIELDS = [
   'fsActivity', 'fsReview', 'interLane', 'providerError', 'usage',
   'notice', 'systemCommand', 'telegramProvenance', 'replyingToLaneMail',
   'artifact', 'review', 'resources', 'resourceOverflow',
+  'followUps',                                           // spec 323 rail; the hint label is local state
 ] as const satisfies readonly (keyof HarnessTranscriptItem)[];
 
 /** Never on the wire, and why (spec 412 Research). */
@@ -30,7 +31,7 @@ export const EXCLUDED_FIELDS = [
   'subagentExpanded', 'executionTarget', 'remoteCommandTarget', 'resourcesScanned', // view state
   'images', 'imageOverflow', 'pendingImagePaths',        // local paths and bytes
   'svgFences', 'uiFences',                               // rebuilt from text / compiled GenUI
-  'annotations', 'followUps',                            // desktop-only features
+  'annotations',                                         // desktop-only feature
 ] as const satisfies readonly (keyof HarnessTranscriptItem)[];
 
 type Unlisted = Exclude<keyof HarnessTranscriptItem, (typeof PROJECTED_FIELDS)[number] | (typeof EXCLUDED_FIELDS)[number]>;
@@ -111,6 +112,15 @@ export function projectItem(item: HarnessTranscriptItem): WireItem {
   if (item.review) out.review = item.review;
   if (item.resources) out.resources = item.resources;
   if (item.resourceOverflow !== undefined) out.resourceOverflow = item.resourceOverflow;
+  if (item.followUps) {
+    // The hint label belongs to the desktop's open-hint layer, never the wire.
+    out.followUps = item.followUps.map((action) => ({
+      followUpKind: action.followUpKind,
+      label: action.label,
+      target: action.target,
+      hintLabel: null,
+    }));
+  }
   return out;
 }
 

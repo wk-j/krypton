@@ -185,6 +185,7 @@ its HMR socket, as the loopback app does in debug builds.
 | GET | `/` | none | App document; it carries no secret |
 | GET | `/session/<token>` | token in path | Same document if the token matches (constant-time compare), else `404` |
 | GET | `/assets/<name>` | none | `web.js`, `web.css`, `chunks/<name>` from `--assets`; anything else `404` |
+| GET | `/favicon.png` | none | The Krypton app icon (128 px), built into the binary |
 | POST | `/api/op` | `Bearer <session>` | Body `{operationId, operation, params}`. An operation outside `WEB_OPERATIONS` gets `403 forbidden_operation`. Otherwise the body is forwarded to control `/operations` with the control token, and the `ControlReply` and status come back unchanged |
 | GET | `/api/events` | `Bearer <session>` | Opens control `/events` with the header token and streams its bytes through. Closing the browser stream drops the upstream one |
 
@@ -268,13 +269,19 @@ loopback-origin surfaces, which are a different origin.
   Krypton for older history. It stays pinned to the bottom only if it was
   already there.
 - **Status line** (`.harness-web__status`): lane status, model, permission
-  mode. `needs_permission` reads "waiting for permission — answer in Krypton".
+  mode. `needs_permission` reads "waiting for permission", or "waiting for an
+  answer" when the head item is a question (spec 411 and spec 413 answer both
+  from the page).
 - **Composer** (`.harness-web__composer`): a textarea that sends on `Enter`.
   There is no Send button: key caps inside the box say `Enter send` (`Enter
   queue` while the lane is busy), and while a turn runs a clickable `Ctrl+C
   cancel` cap joins them. It is disabled while the lane is `starting`, `error` or
   `stopped`.
 - **No title bar**: the transcript gets the height.
+- **Sidebar toggle**: the status line starts with a `Hide lanes` / `Lanes` button
+  (`b`). Hiding the lane sidebar gives the transcript the full width, and the
+  browser remembers the choice (`localStorage`). `j`/`k` still switch lanes
+  while it is hidden. With no lane open the sidebar always shows.
 - **Connection pill** at the end of the bottom key-hint strip: `connecting`,
   `live`, `reconnecting`, `session ended`. Losing the stream shows a
   "Connection to Krypton lost — retrying" banner and reconnects with a 1 s → 5 s

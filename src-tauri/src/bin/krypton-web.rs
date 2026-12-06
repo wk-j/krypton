@@ -31,7 +31,8 @@ use tokio::net::TcpListener;
 
 /// The only control operations the page may run: spec 410's read/send/cancel,
 /// plus spec 411's tool detail, permission answers and lane controls (ADR-0033
-/// weighs what a leaked session can do with them). Memory, lane spawn/new,
+/// weighs what a leaked session can do with them), and spec 413's question
+/// answers (ADR-0035). Memory, lane spawn/new,
 /// Harness creation and attention stay in Krypton.
 const WEB_OPERATIONS: &[&str] = &[
     "harness.list",
@@ -51,6 +52,8 @@ const WEB_OPERATIONS: &[&str] = &[
     // spec 412 (ADR-0034): read-only items for the desktop rows, and the theme.
     "lane.items",
     "app.theme",
+    // spec 413 (ADR-0035): answer the head ask-user question / elicitation.
+    "question.answer",
 ];
 /// A little over the control server's own 30 s round-trip timeout.
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(35);
@@ -235,6 +238,7 @@ fn router(proxy: Arc<Proxy>) -> Router {
         .route("/", get(document))
         .route("/session/{token}", get(session_landing))
         .route("/assets/{*name}", get(asset))
+        .route("/favicon.png", get(favicon))
         .route("/api/op", post(operation))
         .route("/api/events", get(events))
         .layer(middleware::from_fn_with_state(proxy.clone(), guard))
@@ -365,9 +369,17 @@ fn page(proxy: &Proxy) -> Response {
         Assets::Dev(_) => "",
     };
     let html = format!(
-        "<!doctype html>\n<html lang=\"en\" data-scheme=\"dark\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark\">\n<link rel=\"icon\" href=\"data:,\">\n<title>Harness Web · Krypton</title>\n{stylesheet}<script type=\"module\" src=\"/assets/web.js\"></script>\n</head>\n<body>\n<div id=\"harness-web\"><p class=\"lb-boot\">Loading Harness Web…</p></div>\n</body>\n</html>\n"
+        "<!doctype html>\n<html lang=\"en\" data-scheme=\"dark\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark\">\n<link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\">\n<title>Harness Web · Krypton</title>\n{stylesheet}<script type=\"module\" src=\"/assets/web.js\"></script>\n</head>\n<body>\n<div id=\"harness-web\"><p class=\"lb-boot\">Loading Harness Web…</p></div>\n</body>\n</html>\n"
     );
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+}
+
+/// The Krypton app icon, built into the binary so the tab is recognisable in
+/// both release (asset dir) and debug (Vite) modes.
+const FAVICON: &[u8] = include_bytes!("../../icons/128x128.png");
+
+async fn favicon() -> Response {
+    ([(header::CONTENT_TYPE, "image/png")], FAVICON).into_response()
 }
 
 async fn asset(State(proxy): State<Arc<Proxy>>, Path(name): Path<String>) -> Response {
@@ -679,7 +691,26 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("no-referrer")
         );
-        assert!(page.text().await.expect("body").contains("/assets/web.js"));
+        let html = page.text().await.expect("body");
+        assert!(html.contains("/assets/web.js"));
+        assert!(html.contains("href=\"/favicon.png\""));
+        let icon = client
+            .get(format!("http://127.0.0.1:{port}/favicon.png"))
+            .send()
+            .await
+            .expect("favicon");
+        assert_eq!(icon.status().as_u16(), 200);
+        assert_eq!(
+            icon.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("image/png")
+        );
+        assert!(icon
+            .bytes()
+            .await
+            .expect("icon body")
+            .starts_with(b"\x89PNG"));
         let landing = client
             .get(format!("http://localhost:{port}/session/{SESSION}"))
             .send()
@@ -809,7 +840,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn forwards_the_spec_411_and_412_operations() {
+    async fn forwards_the_spec_411_412_and_413_operations() {
         let (upstream, seen) = mock_control().await;
         let port = start_proxy(upstream, Assets::Dev("http://localhost:1420".into())).await;
         let added = [
@@ -824,6 +855,7 @@ mod tests {
             "lane.close",
             "lane.items",
             "app.theme",
+            "question.answer",
         ];
         for operation in added {
             let reply = reqwest::Client::new()

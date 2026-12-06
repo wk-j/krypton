@@ -6,6 +6,7 @@ import {
   applyAskUserKey,
   createAskUserCardState,
   optionIndexFromKey,
+  replyFromAnswers,
   shouldAutoAnswerAskUser,
   skipInterviewDecision,
   type AskUserQuestion,
@@ -143,5 +144,46 @@ describe('applyAskUserKey', () => {
 
   it('never auto-answers under permission modes', () => {
     expect(shouldAutoAnswerAskUser()).toBe(false);
+  });
+});
+
+describe('replyFromAnswers (spec 413)', () => {
+  const multi: AskUserQuestion[] = [{
+    question: 'Which?', multiSelect: true,
+    options: [{ label: 'A', description: '' }, { label: 'B', description: '' }],
+  }];
+  const closed: AskUserQuestion[] = [{ ...sample[0], allowOther: false }];
+  const count: AskUserQuestion[] = [{
+    question: 'How many?', options: [], textOnly: true, textKind: 'integer', optional: false,
+  }];
+
+  it('builds the decision the card would have sent', () => {
+    expect(replyFromAnswers(two, 'grok', [['Prototype'], ['Yes']])).toEqual({
+      kind: 'accept', decision: acceptedDecision(two, [['Prototype'], ['Yes']]),
+    });
+    expect(replyFromAnswers(multi, 'grok', [['A', 'B']])).toMatchObject({ kind: 'accept' });
+    expect(replyFromAnswers(sample, 'grok', [['somewhere else']])).toMatchObject({ kind: 'accept' });
+    expect(replyFromAnswers(count, 'elicitation', [['3']])).toMatchObject({ kind: 'accept' });
+  });
+
+  it('maps skip per wire', () => {
+    expect(replyFromAnswers(sample, 'grok', 'skip')).toEqual({ kind: 'accept', decision: skipInterviewDecision() });
+    expect(replyFromAnswers(sample, 'elicitation', 'skip')).toEqual({ kind: 'decline' });
+  });
+
+  it('refuses answers the card could not commit', () => {
+    expect(replyFromAnswers(two, 'grok', [['Prototype']])).toMatch(/expected 2/);
+    expect(replyFromAnswers(sample, 'grok', [['OS browser', 'Prototype']])).toMatch(/one choice/);
+    expect(replyFromAnswers(closed, 'grok', [['elsewhere']])).toMatch(/not one of the choices/);
+    expect(replyFromAnswers(count, 'elicitation', [['three']])).toMatch(/integer/);
+    expect(replyFromAnswers(count, 'elicitation', [[]])).toMatch(/required/);
+    expect(replyFromAnswers(multi, 'grok', [['A', 'A']])).toMatch(/repeats/);
+    expect(replyFromAnswers(multi, 'grok', [['x', 'y']])).toMatch(/one typed answer/);
+    expect(replyFromAnswers(sample, 'grok', [['x'.repeat(5000)]])).toMatch(/too long/);
+    expect(replyFromAnswers(sample, 'grok', [[1 as unknown as string]])).toMatch(/list of strings/);
+  });
+
+  it('allows an empty answer unless the question is required', () => {
+    expect(replyFromAnswers(sample, 'grok', [[]])).toMatchObject({ kind: 'accept' });
   });
 });

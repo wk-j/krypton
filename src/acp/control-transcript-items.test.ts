@@ -32,7 +32,6 @@ describe('projectItem', () => {
       pendingImagePaths: [{ path: '/tmp/x.png' } as never],
       uiFences: [] as never,
       annotations: [] as never,
-      followUps: [] as never,
       subagentExpanded: ['x'],
     };
     const wire = projectItem(item) as Record<string, unknown>;
@@ -57,6 +56,18 @@ describe('projectItem', () => {
     expect(wire.tool?.result.endsWith('END')).toBe(true);
     expect(wire.tool?.result).toHaveLength(TOOL_DETAIL_TEXT_LIMIT);
     expect(wire.tool?.sections[0].text).toHaveLength(TOOL_DETAIL_TEXT_LIMIT);
+  });
+});
+
+describe('projectItem follow-ups', () => {
+  it('carries spec 323 follow-ups without the local hint label', () => {
+    const wire = projectItem({
+      id: 'a1',
+      kind: 'assistant',
+      text: 'x',
+      followUps: [{ followUpKind: 'open', label: 'PR', target: 'https://example.com', hintLabel: 'fa' }],
+    });
+    expect(wire.followUps).toEqual([{ followUpKind: 'open', label: 'PR', target: 'https://example.com', hintLabel: null }]);
   });
 });
 

@@ -294,6 +294,56 @@ export function applyAskUserKey(
   return { state, action: { type: 'none' } };
 }
 
+/** Longest label or typed answer `replyFromAnswers` accepts (spec 413). */
+export const ANSWER_LABEL_LIMIT = 4096;
+
+/**
+ * Spec 413 — a complete answer from outside the card (Harness Web's
+ * `question.answer`) → the reply the card itself would have produced, or the
+ * reason it is not one. Mirrors what `applyAskUserKey` lets a user commit: one
+ * label for a single-select question, an option label unless Other is allowed,
+ * typed text that parses as the field's `textKind`, and an empty answer only
+ * where the card allows it (`optional === false` is the one that refuses).
+ */
+export function replyFromAnswers(
+  questions: AskUserQuestion[],
+  wire: QuestionWire,
+  answers: readonly (readonly string[])[] | 'skip',
+): AskUserReply | string {
+  if (answers === 'skip') {
+    return wire === 'elicitation' ? { kind: 'decline' } : { kind: 'accept', decision: skipInterviewDecision() };
+  }
+  if (answers.length !== questions.length) {
+    return `expected ${questions.length} answer(s), got ${answers.length}`;
+  }
+  for (let i = 0; i < questions.length; i++) {
+    const question = questions[i];
+    const labels = answers[i];
+    const where = `answer ${i + 1}`;
+    if (!Array.isArray(labels) || labels.some((label) => typeof label !== 'string')) {
+      return `${where} must be a list of strings`;
+    }
+    if (labels.length === 0) {
+      if (question.optional === false) return `${where} is required`;
+      continue;
+    }
+    if (!question.multiSelect && labels.length > 1) return `${where} takes one choice`;
+    if (new Set(labels).size !== labels.length) return `${where} repeats a choice`;
+    const options = new Set(question.options.map((option) => option.label));
+    let typed = 0;
+    for (const label of labels) {
+      if (label.length > ANSWER_LABEL_LIMIT) return `${where} is too long`;
+      if (options.has(label)) continue;
+      typed += 1;
+      if (question.allowOther === false) return `${where}: "${label}" is not one of the choices`;
+      if (!label.trim()) return `${where} is empty`;
+      if (!isValidTextAnswer(label, question.textKind)) return `${where} must be a ${question.textKind}`;
+    }
+    if (typed > 1) return `${where} takes one typed answer`;
+  }
+  return { kind: 'accept', decision: acceptedDecision(questions, answers.map((labels) => [...labels])) };
+}
+
 export function questionDecisionLabel(decision: QuestionPayload['decision'], labels?: string[]): string {
   if (decision === 'skipped') return 'skipped';
   if (decision === 'failed') return 'failed';
