@@ -247,6 +247,25 @@ describe('Harness Web lane rail toggle', () => {
     expect(railHidden()).toBe(true);
   });
 
+  it('names the project in the lane head only while the rail is hidden', async () => {
+    lanes = lanes.map((lane) => ({ ...lane, cwd: '/Users/me/Source/krypton' }));
+    const where = (): HTMLElement | null => host.querySelector<HTMLElement>('.acp-harness__lane-head .harness-web__lane-where');
+    await act(async () => root.render(<HarnessWebApp />));
+    expect(where()).toBeNull();
+
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true }));
+    });
+    expect(railHidden()).toBe(true);
+    expect(where()?.textContent).toBe('Source / krypton');
+    expect(where()?.title).toBe('/Users/me/Source/krypton');
+
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true }));
+    });
+    expect(where()).toBeNull();
+  });
+
   it('moves the selection with j / k', async () => {
     await act(async () => root.render(<HarnessWebApp />));
     await act(async () => {

@@ -120,7 +120,7 @@ div.acp-harness.acp-harness--zen.harness-web[.acp-harness--left-panel-hidden whe
   - `__lane-symbol --{status}`: the mounted `LaneSymbol` (its LED, or its `Spinner` while busy).
   - `__lane-name`: logo plus `displayName`.
   - `__lane-status`: `statusLabel()`; the status lamp comes from `lane-head.css`.
-  - `__lane-chips`: capsules for model (`__lane-model`), permission mode (`__lane-mode`), queue (`__lane-run`, lit: work waiting on this lane) and remote (`__lane-effort`, a neutral capsule), plus the diff figures in a `__lane-metrics` readout window.
+  - `__lane-chips`: capsules for model (`__lane-model`), permission mode (`__lane-mode`), queue (`__lane-run`, lit: work waiting on this lane), project and remote (both `__lane-effort`, a neutral capsule), plus the diff figures in a `__lane-metrics` readout window. The project capsule (`harness-web__lane-where`, `projectLabel(cwd)`, the full path as its title) shows only while the rail is hidden: the rail entry already names the project, and with the rail hidden the head is the page's only place for the working directory.
   - `__lane-actions`: plate keys `hide lanes|lanes b`, `model m`, `mode p` and `lane x` (legend, then cap, as `ActionButton` prints them). They use the lane-shell key class `acp-harness__review-thread-action`, so they are the desktop's head key, not a new style.
 
   The `waiting for an answer / permission` note becomes the head's `__lane-activity` text.

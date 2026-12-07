@@ -270,6 +270,13 @@ export function LaneHead(props: LaneHeadProps): JSX.Element {
         {lane.queueDepth > 0 ? (
           <span className="acp-harness__lane-run" title="Prompts waiting">{`queue ${lane.queueDepth}`}</span>
         ) : null}
+        {/* The rail names each lane's project; with the rail hidden the head
+            names it instead, so the working directory never leaves the page. */}
+        {railShown ? null : (
+          <span className="acp-harness__lane-effort harness-web__lane-where" title={lane.cwd ?? 'No project'}>
+            {projectLabel(lane.cwd)}
+          </span>
+        )}
         {/* Neutral capsule: remote is a fact, not a warning. */}
         {lane.remote ? <span className="acp-harness__lane-effort">remote</span> : null}
         {badge ? (

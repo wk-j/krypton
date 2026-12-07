@@ -69,6 +69,8 @@
   /* The desktop name opens Session Info; here it does nothing. */
   .harness-web .acp-harness__lane--active .acp-harness__lane-name { cursor: default; }
   .harness-web .acp-harness__review-thread-action kbd { font-size: 1em; }
+  /* The project capsule (rail hidden): `b / c` stays short, the full path is its title. */
+  .harness-web__lane-where { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; text-transform: none; }
 
   .harness-web__empty { margin: auto; display: grid; gap: 6px; text-align: center; }
   .harness-web__older { margin: 0 auto 6px; }
