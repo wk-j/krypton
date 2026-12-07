@@ -130,7 +130,7 @@ div.acp-harness.acp-harness--zen.harness-web[.acp-harness--left-panel-hidden whe
   - `__composer-tools` > `__help-hint`: key-hint runs `Ctrl+C cancel` (pressable while busy) and `Enter send|queue`.
   - `__input-line` (the well) > `__lane-tag` (lane name), `__prompt` (a mounted `Spinner`: spinning while running, its first frame otherwise, as `DraftLine` does) and the real `<textarea class="acp-harness__input">`.
 
-  The textarea keeps IME, paste, selection and today's sizing (48px minimum, 40vh maximum, vertical resize). Its native caret takes `caret-color: var(--mat-lit)`. The separate "Processing…" row goes away: busy is the readout lamp and the prompt spinner, as on the desktop.
+  The textarea keeps IME, paste, selection and today's sizing (48px minimum, 40vh maximum, vertical resize). Its native caret takes `caret-color: var(--mat-lit)` and `caret-shape: underscore`, the underline of the desktop `Caret`; the Other and filter inputs take the same two. `caret-shape` is honoured by Chromium 144+ only, and Safari and Firefox keep their native bar: a drawn overlay caret was turned down as too much machinery for a cosmetic match. The separate "Processing…" row goes away: busy is the readout lamp and the prompt spinner, as on the desktop.
 - **Permission** (desktop `DecisionComposer`):
   - `div.acp-harness__composer.acp-harness__composer--permission` > `__permission-row`;
   - `__composer-meta`: the `PERM` readout with its amber LED;

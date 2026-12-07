@@ -74,7 +74,9 @@
   .harness-web__older { margin: 0 auto 6px; }
 
   /* ── Composer ──────────────────────────────────────────────── */
-  /* The draft is a real <textarea> in the draft line's well. */
+  /* The draft is a real <textarea> in the draft line's well. Every web caret
+   * is an underline like the desktop `Caret`: `caret-shape: underscore`, which
+   * only Chromium 144+ honours; Safari and Firefox keep their bar. */
   .harness-web textarea.acp-harness__input {
     display: block;
     width: 100%;
@@ -83,6 +85,7 @@
     resize: vertical;
     line-height: inherit;
     caret-color: var(--mat-lit);
+    caret-shape: underscore;
     outline: none;
   }
   .harness-web textarea.acp-harness__input::placeholder,
@@ -121,6 +124,7 @@
     min-width: 0;
     color: var(--krypton-fg, #d8e8d8);
     caret-color: var(--mat-lit);
+    caret-shape: underscore;
     outline: none;
   }
   .harness-web__question-problem { color: rgb(var(--krypton-danger-rgb, 255, 58, 92)); font-size: 0.86em; }
@@ -233,6 +237,7 @@
     width: 100%;
     color: var(--krypton-fg, #d8e8d8);
     caret-color: var(--mat-lit);
+    caret-shape: underscore;
     outline: none;
   }
 
