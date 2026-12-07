@@ -160,6 +160,26 @@ describe('DesktopTranscript', () => {
     ]);
   });
 
+  it('zooms an svg card in the viewer, closes it with Escape, and flips the card to Source', () => {
+    mount();
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>';
+    view.replace(reply([{ id: 'a1', kind: 'assistant', text: '```svg\n' + svg + '\n```' }]));
+    const zoom = host.querySelector<HTMLElement>('[data-svg-zoom]');
+    expect(zoom).not.toBeNull();
+    const overlay = document.querySelector<HTMLElement>('.acp-harness__image-viewer-overlay');
+    expect(overlay?.hidden).toBe(true);
+
+    zoom?.click();
+    expect(overlay?.hidden).toBe(false);
+    expect(overlay?.querySelector('img')?.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(overlay?.hidden).toBe(true);
+
+    host.querySelector<HTMLElement>('[data-svg-toggle]')?.click();
+    expect(host.querySelector('.acp-harness__svg-card')?.textContent).toContain('<rect');
+  });
+
   it('offers the newest question row while it can still be answered', () => {
     mount();
     const question = {

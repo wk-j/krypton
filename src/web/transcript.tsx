@@ -33,6 +33,8 @@ export class TranscriptController {
   truncated = false;
   /** What a follow-up button does on this page (set by the app). */
   followUp: ((pick: FollowUpPick) => void) | null = null;
+  /** How the page shows a short notice from the rows (figure copied, mermaid failed). */
+  notify: ((text: string, tone: 'ok' | 'error') => void) | null = null;
 
   /** The newest reply's follow-ups, for the keyboard picker. */
   latestFollowUps(): readonly FollowUpAction[] {
@@ -145,7 +147,11 @@ export function Transcript({ lane, projectDir, controller }: TranscriptProps): J
   // Island remounts only when `deps` change (a lane switch); projectDir is
   // pushed with setProjectDir above.
   const mount = (host: HTMLDivElement): (() => void) => {
-    const view = new DesktopTranscript(host, { projectDir, onFollowUp: (pick) => controller.followUp?.(pick) });
+    const view = new DesktopTranscript(host, {
+      projectDir,
+      onFollowUp: (pick) => controller.followUp?.(pick),
+      onNotice: (text, tone) => controller.notify?.(text, tone),
+    });
     controller.attach(view);
     return () => {
       controller.detach(view);

@@ -18,8 +18,13 @@ import { disposeList, listComponent, reconcile } from '../ui/list';
 import { agentLinkOpenAction } from '../acp/harness-markdown';
 import { ensureHarnessSymbolDefs } from '../acp/harness-icons';
 import { PROJECTED_FIELDS } from '../acp/control-transcript-items';
+import { HarnessImageViewer } from '../acp/harness-image-viewer';
+import { cachedMermaid } from '../acp/harness-mermaid-fence';
+import { figureViewerSource, readMermaidTheme } from '../acp/harness-svg-fence';
+import { keymap } from '../loopback/kit/lib/keymap';
+import type { Disposer } from '../ui/component';
 import type { LaneItemsReply, WireItem } from '../acp/control-transcript-items';
-import type { HarnessTranscriptItem } from '../acp/harness-view-types';
+import type { HarnessTranscriptItem, SvgFenceEntry } from '../acp/harness-view-types';
 import type { FollowUpAction } from '../acp/assist/types';
 
 export type LiveIds = LaneItemsReply['live'];
@@ -87,7 +92,15 @@ export interface DesktopTranscriptOptions {
   readonly projectDir: string | null;
   /** A follow-up button was pressed; the page decides what that does on the web. */
   readonly onFollowUp?: (pick: FollowUpPick) => void;
+  /** A short confirmation or error (figure copied, mermaid failed). */
+  readonly onNotice?: (text: string, tone: 'ok' | 'error') => void;
 }
+
+/** Every key the image viewer answers (`ImageViewer.handleKey`); while it is
+ *  open the page's own bindings pause, as the desktop's viewer consumes every key. */
+const VIEWER_KEYS: readonly string[] = [
+  'Escape', '=', '+', '-', '_', '0', '1', 'h', 'j', 'k', 'l', 'H', 'J', 'K', 'L', 'o', 's', 'n', 'p',
+];
 
 export class DesktopTranscript {
   private readonly root: HTMLElement;
@@ -99,10 +112,15 @@ export class DesktopTranscript {
   private readonly seen = new Set<string>();
   private projectDir: string | null;
   private readonly onFollowUp: ((pick: FollowUpPick) => void) | null;
+  private readonly onNotice: ((text: string, tone: 'ok' | 'error') => void) | null;
+  /** Spec 283/294: the figure viewer a card's preview (or its zoom hint) opens. */
+  private readonly viewer: HarnessImageViewer;
+  private readonly viewerKeys: Disposer[];
 
   constructor(host: HTMLElement, options: DesktopTranscriptOptions) {
     this.projectDir = options.projectDir;
     this.onFollowUp = options.onFollowUp ?? null;
+    this.onNotice = options.onNotice ?? null;
     // Row icons (tool glyphs, follow-up glyphs, backend logos) are `<use href>`
     // into one document-level sprite of fixed SVG; the desktop installs it at boot.
     ensureHarnessSymbolDefs();
@@ -116,6 +134,33 @@ export class DesktopTranscript {
     // Agent links: http/https/mailto open in a new tab, anything else stays inert,
     // so a click never navigates the page away from the lane.
     this.root.addEventListener('click', this.onClick);
+    // Figures only: this page shows no lane images, and a released one has no
+    // file to open. The overlay covers the whole page (the `.acp-harness` root
+    // React owns is not ours to append to), so it lives on the body.
+    this.viewer = new HarnessImageViewer({
+      laneImages: () => [],
+      ensureLive: () => Promise.resolve(false),
+      openPath: () => undefined,
+      hasSvgFence: (itemId, index) => this.findSvgFence(itemId, index) !== undefined,
+      showSvgSource: (itemId, index) => {
+        const entry = this.findSvgFence(itemId, index);
+        if (entry && !entry.showSource) this.toggleSvgFence(itemId, entry);
+      },
+      onClose: () => undefined,
+    });
+    document.body.append(this.viewer.el);
+    const page = keymap();
+    this.viewerKeys = [
+      page.addModal(() => this.viewer.isOpen),
+      page.bind({
+        key: VIEWER_KEYS,
+        modal: true,
+        when: () => this.viewer.isOpen,
+        run: (event) => {
+          this.viewer.handleKey(event);
+        },
+      }),
+    ];
   }
 
   get size(): number {
@@ -131,6 +176,7 @@ export class DesktopTranscript {
     this.mounted = false;
     this.render();
     this.mounted = true;
+    this.viewer.refresh();
   }
 
   /**
@@ -218,6 +264,9 @@ export class DesktopTranscript {
 
   dispose(): void {
     this.root.removeEventListener('click', this.onClick);
+    for (const dispose of this.viewerKeys) dispose();
+    this.viewer.dispose();
+    this.viewer.el.remove();
     disposeList(this.body);
     this.root.remove();
     this.items = [];
@@ -264,7 +313,56 @@ export class DesktopTranscript {
     return (listComponent(this.body, id) as TranscriptRow | undefined) ?? null;
   }
 
+  private findSvgFence(itemId: string, index: number): SvgFenceEntry | undefined {
+    return this.items.find((item) => item.id === itemId)?.svgFences?.find((fence) => fence.index === index);
+  }
+
+  /** Spec 283: the card's Source / Preview toggle. `showSource` is a row dep. */
+  private toggleSvgFence(itemId: string, entry: SvgFenceEntry): void {
+    const item = this.items.find((candidate) => candidate.id === itemId);
+    if (!item?.svgFences?.includes(entry)) return;
+    entry.showSource = !entry.showSource;
+    this.rowFor(itemId)?.update(this.props(item));
+  }
+
+  /** Spec 283/294: zoom a figure in the viewer. A mermaid card still rendering
+   *  flips to Source instead; a failed one says why. */
+  private openSvgViewer(itemId: string, entry: SvgFenceEntry): void {
+    const source = figureViewerSource(entry);
+    if (!source) {
+      const result = cachedMermaid(entry.source, readMermaidTheme());
+      if (result && !result.ok) this.onNotice?.(`mermaid: ${result.error.split('\n')[0]}`, 'error');
+      else this.toggleSvgFence(itemId, entry);
+      return;
+    }
+    this.viewer.openSvg({ itemId, index: entry.index, label: `${entry.kind} ${entry.index + 1}`, ...source });
+  }
+
+  /** Spec 283: copy the fence as the agent wrote it (unthemed). */
+  private async copySvgFence(entry: SvgFenceEntry): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(entry.source);
+      this.onNotice?.(`Copied ${entry.kind}`, 'ok');
+    } catch {
+      this.onNotice?.(`Could not copy ${entry.kind}`, 'error');
+    }
+  }
+
   private readonly onClick = (event: MouseEvent): void => {
+    // Spec 283: a figure card — the preview zooms; the toolbar flips Source / Preview and copies.
+    const svgButton = (event.target as Element | null)?.closest?.<HTMLElement>('[data-svg-toggle], [data-svg-copy], [data-svg-zoom]');
+    const svgMsg = svgButton?.closest<HTMLElement>('[data-msg-id]');
+    if (svgButton && svgMsg?.dataset.msgId && this.root.contains(svgButton)) {
+      event.preventDefault();
+      const itemId = svgMsg.dataset.msgId;
+      const entry = this.items.find((item) => item.id === itemId)?.svgFences
+        ?.find((fence) => String(fence.index) === svgButton.dataset.svgIndex);
+      if (!entry) return;
+      if (svgButton.dataset.svgZoom !== undefined) this.openSvgViewer(itemId, entry);
+      else if (svgButton.dataset.svgCopy !== undefined) void this.copySvgFence(entry);
+      else this.toggleSvgFence(itemId, entry);
+      return;
+    }
     const button = (event.target as Element | null)?.closest?.<HTMLElement>('[data-follow-up-index]');
     if (button && this.root.contains(button)) {
       event.preventDefault();

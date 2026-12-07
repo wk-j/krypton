@@ -120,6 +120,7 @@ export function sanitizeMarkdownTree(root: ParentNode): void;
 - `href` goes through the existing `sanitizeHref`, and `src` through `sanitizeSrc`.
 - **Callers:** `paintSealed`, `rerenderAssistantMarkdownWithMarked` and `peekThoughtMarkdownHtml`. The cached `item.markdownHtml` is therefore always sanitised output, so the "already sanitised" comment becomes true.
 - **Rendering:** unchanged for normal markdown. SVG and mermaid fences still render through `decorateSvgFences` as `<img data:>`, because they are built from `text` after sanitising.
+- **Figure cards on the web:** `DesktopTranscript` answers the card's own controls as the desktop does (specs 283, 294): the preview opens the shared image viewer (`HarnessImageViewer`, figures only, mounted on `document.body`), Source / Preview flips `showSource` and updates the row, Copy writes the fence source and reports through the page notice. While the viewer is open its keys (`=`/`-` zoom, `0` fit, `1` 100%, `hjkl` pan, `s` source, `Esc` close) are one modal binding on the page keymap, so the page's own keys pause.
 - **Phase 0 stands alone:** it is a desktop security fix and can land before the rest of this spec.
 
 ### Data Structures

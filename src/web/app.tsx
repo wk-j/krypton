@@ -441,6 +441,7 @@ export function HarnessWebApp(): JSX.Element {
       .catch(report);
   };
   transcript.followUp = followUp;
+  transcript.notify = (text, tone): void => notify(text, tone, 3000);
 
   const openFollowUps = (): boolean => {
     const actions = transcript.latestFollowUps();
