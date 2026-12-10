@@ -38,7 +38,10 @@ export class GuardianReviewRow extends TranscriptRow {
   update(next: RowProps): void {
     // A mounted terminal row paints once; later partial ACP reports must not
     // rewrite a sealed transcript row.
-    if (!this.isLive && this.painted) return;
+    if (!this.isLive && this.painted) {
+      this.syncImages(next);
+      return;
+    }
     super.update(next);
     if (next.item.tool && isTerminalToolStatus(next.item.tool.status)) this.seal(next);
   }

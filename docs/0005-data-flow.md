@@ -1228,9 +1228,8 @@ BROWSE (loopback)
     right for /docs: lifting them would admit node_modules too).
 13. Rows link to /doc?harness=<id>&path=.krypton/journal/<date>.md. /doc has no
     allowlist — validate_doc_path only checks "under cwd, .md, is a file" — so
-    days reuse that reader, and with it live reload (/doc-state), inline
-    feedback (spec 172), and artifact export (spec 174). No journal reader
-    exists.
+    days reuse that reader, and with it live reload (/doc-state) and
+    artifact export (spec 174). No journal reader exists.
 
 PUBLISH
 14. #push daily collects one resource per day holding ONE file, keyed daily.md

@@ -26,17 +26,6 @@ const HARNESS_ATTENTION_TOOL_NAMES = new Set(['attention_flag', 'attention_resol
 // reports diff reading-order hints at end-of-turn; a permission prompt there
 // would interrupt the turn boundary for a purely-advisory signal.
 const HARNESS_REVIEW_TOOL_NAMES = new Set(['review_outcome', 'mark_review_priority']);
-// Timeline decisions belong to the lane agent, including grouping and legacy
-// intake. Only these exact built-in tool names bypass human permissions.
-const HARNESS_TIMELINE_TOOL_NAMES = new Set([
-  'timeline_record',
-  'timeline_list',
-  'timeline_merge',
-  'timeline_pending_resolve',
-  'timeline_conflict_list',
-  'timeline_conflict_record',
-  'timeline_conflict_checked',
-]);
 // specs 178/238/239: progress and ticket tools are default-on built-in
 // harness-bus tooling. Backend validation confines every write to the active
 // ticket bundle: `ticket_progress`/`ticket_link` require (or first-claim) the
@@ -49,10 +38,6 @@ const HARNESS_ISSUE_TOOL_NAMES = new Set([
   'ticket_add_resource',
   'ticket_link',
 ]);
-// spec 298: lessons are written at correction moments and are visible in the
-// transcript; a prompt on every write would hand the work back to the human.
-// Backend validation caps size and count; the store is plain files a human can edit.
-const HARNESS_LESSON_TOOL_NAMES = new Set(['lesson_record', 'lesson_retire']);
 // spec 311: auto-allow only the authenticated built-in routing call. Rust
 // applies the computer profile's bypass/read-only policy before asking for
 // separate exact-command approval (specs 318/385).
@@ -61,11 +46,9 @@ const HARNESS_COMPUTER_TOOL_NAMES = new Set(['computer_list', 'computer_exec']);
  *  permission request against this set by exact identity (spec 96). */
 export const HARNESS_AUTO_ALLOW_TOOL_NAMES: ReadonlySet<string> = new Set([
   ...HARNESS_MEMORY_TOOL_NAMES,
-  ...HARNESS_LESSON_TOOL_NAMES,
   ...HARNESS_PEER_TOOL_NAMES,
   ...HARNESS_ATTENTION_TOOL_NAMES,
   ...HARNESS_REVIEW_TOOL_NAMES,
-  ...HARNESS_TIMELINE_TOOL_NAMES,
   ...HARNESS_ISSUE_TOOL_NAMES,
   ...HARNESS_COMPUTER_TOOL_NAMES,
 ]);
@@ -81,8 +64,6 @@ export function harnessToolFamily(toolName: string): HarnessToolFamily | null {
   if (HARNESS_PEER_TOOL_NAMES.has(toolName)) return 'peer';
   if (HARNESS_ATTENTION_TOOL_NAMES.has(toolName)) return 'attention';
   if (HARNESS_REVIEW_TOOL_NAMES.has(toolName)) return 'review';
-  if (HARNESS_TIMELINE_TOOL_NAMES.has(toolName)) return 'timeline';
-  if (HARNESS_LESSON_TOOL_NAMES.has(toolName)) return 'lessons';
   return null;
 }
 

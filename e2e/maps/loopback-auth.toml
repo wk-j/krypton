@@ -86,8 +86,8 @@ shape = "gate"
 group = "loopback"
 
 [[node]]
-id = "doc-feedback"
-label = "/doc-feedback"
+id = "doc-artifact"
+label = "/doc-artifact"
 group = "loopback"
 
 [[node]]
@@ -119,7 +119,7 @@ to = "json-only"
 
 [[edge]]
 from = "json-only"
-to = "doc-feedback"
+to = "doc-artifact"
 
 [[edge]]
 from = "local"

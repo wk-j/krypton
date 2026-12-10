@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createPathImage } from '../../harness-images';
 import type { HarnessTranscriptItem } from '../../harness-view-types';
 import type { RowProps } from '../transcript-row';
 import { UserRow } from './index';
@@ -121,5 +122,74 @@ describe('UserRow', () => {
     row.el.dispatchEvent(new AnimationEvent('animationend', { animationName: 'acp-harness-msg-enter' }));
 
     expect(row.el.classList.contains('acp-harness__msg--enter')).toBe(true);
+  });
+
+  it('renders path-free attachment chips and omits duplicate image chips when desktop ImageStrip is present (spec 415)', () => {
+    const webItem = user({
+      text: '',
+      attachments: [
+        { kind: 'image', name: 'shot.png', mimeType: 'image/png', bytes: 2048 },
+        { kind: 'file', name: 'error.log', mimeType: 'text/plain', bytes: 512 },
+      ],
+    });
+    const webRow = new UserRow(props(webItem, false));
+    webRow.update(props(webItem, false));
+    expect(webRow.el.querySelectorAll('.acp-harness__user-attachment')).toHaveLength(2);
+    expect(webRow.el.textContent).toContain('shot.png');
+    expect(webRow.el.textContent).toContain('error.log');
+
+    const desktopItem = user({
+      text: 'look',
+      images: [Object.assign(createPathImage('u1', 'user', '/tmp/a.png', 'explicit'), {
+        state: 'live' as const, objectUrl: 'blob:1', bytes: 2048,
+      })],
+      attachments: [
+        { kind: 'image', name: 'shot.png', mimeType: 'image/png', bytes: 2048 },
+        { kind: 'file', name: 'error.log', mimeType: 'text/plain', bytes: 512 },
+      ],
+    });
+    const desktopRow = new UserRow(props(desktopItem, false));
+    desktopRow.update(props(desktopItem, false));
+    const chips = desktopRow.el.querySelectorAll('.acp-harness__user-attachment');
+    expect(chips).toHaveLength(1);
+    expect(chips[0]?.textContent).toContain('error.log');
+  });
+
+  it('synchronizes image and attachment children without mutating sealed text or wrapper', () => {
+    const image = createPathImage('u1', 'user', '/tmp/shot.png', 'explicit');
+    const item = user({
+      images: [image],
+      attachments: [
+        { kind: 'image', name: 'shot.png', mimeType: 'image/png', bytes: 2048 },
+        { kind: 'file', name: 'error.log', mimeType: 'text/plain', bytes: 512 },
+      ],
+    });
+    const { row, next } = mount(item, true);
+    row.seal(next);
+    const body = row.el.querySelector('.acp-harness__msg-body')!;
+    const text = body.firstChild;
+    const observer = new MutationObserver(() => undefined);
+    observer.observe(row.el, { subtree: true, childList: true, attributes: true, characterData: true });
+    for (const state of ['live', 'released', 'loading'] as const) {
+      image.state = state;
+      image.objectUrl = state === 'live' ? 'blob:preview' : null;
+      row.update(next);
+      expect(row.el.querySelectorAll('.acp-harness__user-attachment')).toHaveLength(1);
+      expect(body.firstChild).toBe(text);
+      const changes = observer.takeRecords();
+      expect(changes.filter((record) => record.target === row.el || body.contains(record.target))).toHaveLength(0);
+      expect(changes.filter((record) => (record.target as Element).closest?.('.acp-harness__user-attachments'))).toHaveLength(0);
+    }
+    item.images = [];
+    row.update(next);
+    expect(row.el.querySelectorAll('.acp-harness__user-attachment')).toHaveLength(2);
+    expect(observer.takeRecords().filter((record) => body.contains(record.target) || (record.target === row.el && record.type === 'attributes'))).toHaveLength(0);
+    item.images = [image];
+    row.update(next);
+    expect(row.el.querySelectorAll('.acp-harness__user-attachment')).toHaveLength(1);
+    expect(body.firstChild).toBe(text);
+    expect(observer.takeRecords().filter((record) => body.contains(record.target) || (record.target === row.el && record.type === 'attributes'))).toHaveLength(0);
+    observer.disconnect();
+    row.dispose();
   });
 });

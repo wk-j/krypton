@@ -28,6 +28,12 @@
     outline-offset: 1px;
   }
 
+  .acp-harness__image-thumb:focus-visible,
+  .acp-harness__image-tile[role='button']:focus-visible {
+    outline: 2px solid var(--mat-lit);
+    outline-offset: 2px;
+  }
+
   .acp-harness__image-tile {
     border: 1px solid var(--mat-well-wall);
     background: var(--mat-well-fill);

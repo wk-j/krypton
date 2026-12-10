@@ -167,6 +167,7 @@ export const def: ComponentDef = {
     'acp-harness__staging',
     'acp-harness__staged-image',
     'acp-harness__staged-thumb',
+    'acp-harness__staged-badge',
     'acp-harness__staged-label',
     'acp-harness__staged-remove',
     'acp-harness__staging-hint',

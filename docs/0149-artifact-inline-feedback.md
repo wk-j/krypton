@@ -1,6 +1,6 @@
 # Artifact Inline Feedback — Implementation Spec
 
-> Status: Draft
+> Status: Removed by [spec 418](./0418-remove-html-inspect-picker.md) (2026-12-10). The element picker, comment pins, composer and `POST /artifact/feedback/<token>` are gone. Kept from this spec: the loopback-served `/artifact/<token>` page, its token, and the `/artifact/state` live reload. The design below is history.
 > Date: 2026-06-07
 > Milestone: M8 — Polish
 

@@ -3,7 +3,9 @@
 > Status: Implemented (rev 4)
 > Date: 2026-06-21
 
-## Extended by spec 172 — inline feedback
+## Extended by spec 172 — inline feedback (removed by spec 418)
+
+> Spec 418 (2026-12-10) removed this overlay and `POST /doc-feedback`. `/doc-state` live reload and the spec 174 artifact pill remain.
 
 The `/doc` reader gained a **point-and-comment feedback overlay** (spec 172,
 modelled on the artifact overlay of spec 149): the user anchors a passage by its

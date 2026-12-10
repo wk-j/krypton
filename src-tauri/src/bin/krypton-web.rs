@@ -19,7 +19,7 @@ use std::time::Duration;
 use app_lib::control::{ControlReply, ControlRequest, RuntimeDescriptor};
 use app_lib::harness_web::{valid_asset_name, HarnessWebReady};
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -51,12 +51,16 @@ const WEB_OPERATIONS: &[&str] = &[
     "lane.close",
     // spec 412 (ADR-0034): read-only items for the desktop rows, and the theme.
     "lane.items",
+    "lane.image",
     "app.theme",
     // spec 413 (ADR-0035): answer the head ask-user question / elicitation.
     "question.answer",
 ];
 /// A little over the control server's own 30 s round-trip timeout.
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(35);
+/// Spec 415: allow up to 32 MiB JSON bodies on `/api/op` (4 images + 4 files
+/// capped at 24 MiB raw / ~32 MiB base64). Other routes keep Axum's 2 MiB cap.
+const MAX_OPERATION_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Assets {
@@ -239,7 +243,10 @@ fn router(proxy: Arc<Proxy>) -> Router {
         .route("/session/{token}", get(session_landing))
         .route("/assets/{*name}", get(asset))
         .route("/favicon.png", get(favicon))
-        .route("/api/op", post(operation))
+        .route(
+            "/api/op",
+            post(operation).layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
+        )
         .route("/api/events", get(events))
         .layer(middleware::from_fn_with_state(proxy.clone(), guard))
         .with_state(proxy)
@@ -344,7 +351,7 @@ fn content_security_policy(assets: &Assets) -> String {
         }
     };
     format!(
-        "default-src 'none'; script-src {script}; style-src {style}; img-src {media}; font-src {media}; connect-src {connect}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        "default-src 'none'; script-src {script}; style-src {style}; img-src {media} blob:; font-src {media}; connect-src {connect}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
 }
 
@@ -560,7 +567,8 @@ mod tests {
                         record.lock().expect("lock").operations.push((auth, body));
                         Json(serde_json::json!({ "result": [{ "displayName": "Claude-1" }] }))
                     }
-                }),
+                })
+                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
             )
             .route(
                 "/control/v1/events",
@@ -659,6 +667,16 @@ mod tests {
         let release = content_security_policy(&Assets::Dir(PathBuf::from("/x")));
         assert!(release.contains("script-src 'self';"));
         assert!(release.contains("frame-ancestors 'none'"));
+        for policy in [&csp, &release] {
+            assert!(policy
+                .split("; ")
+                .any(|rule| rule.starts_with("img-src ") && rule.ends_with(" blob:")));
+            assert!(policy
+                .split("; ")
+                .filter(|rule| !rule.starts_with("img-src "))
+                .all(|rule| !rule.contains("blob:")));
+            assert!(!policy.contains("img-src *"));
+        }
     }
 
     #[tokio::test]
@@ -789,7 +807,7 @@ mod tests {
         let url = format!("http://127.0.0.1:{port}/api/op");
         let anonymous = client
             .post(&url)
-            .body(op_body("lane.list"))
+            .body(op_body("lane.image"))
             .send()
             .await
             .expect("anon");
@@ -797,7 +815,7 @@ mod tests {
         let wrong = client
             .post(&url)
             .bearer_auth("nope")
-            .body(op_body("lane.list"))
+            .body(op_body("lane.image"))
             .send()
             .await
             .expect("wrong");
@@ -806,7 +824,7 @@ mod tests {
             .post(&url)
             .bearer_auth(SESSION)
             .header(header::ORIGIN, "http://127.0.0.1:8765")
-            .body(op_body("lane.list"))
+            .body(op_body("lane.image"))
             .send()
             .await
             .expect("cross");
@@ -854,6 +872,7 @@ mod tests {
             "lane.restart",
             "lane.close",
             "lane.items",
+            "lane.image",
             "app.theme",
             "question.answer",
         ];
@@ -943,5 +962,30 @@ mod tests {
         assert_eq!(reply.status().as_u16(), 502);
         let body: Value = reply.json().await.expect("json");
         assert_eq!(body["error"]["code"], "krypton_unreachable");
+    }
+
+    #[tokio::test]
+    async fn forwards_large_lane_send_bodies_above_default_2mib_limit() {
+        let (upstream, seen) = mock_control().await;
+        let port = start_proxy(upstream, Assets::Dev("http://localhost:1420".into())).await;
+        let big = "A".repeat(3 * 1024 * 1024);
+        let payload = serde_json::json!({
+            "operationId": "op-big",
+            "operation": "lane.send",
+            "params": { "lane": "Claude-1", "text": "", "images": [{ "data": big }] }
+        })
+        .to_string();
+        let reply = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/api/op"))
+            .bearer_auth(SESSION)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(payload)
+            .send()
+            .await
+            .expect("big op");
+        assert_eq!(reply.status().as_u16(), 200);
+        let recorded = seen.lock().expect("lock");
+        assert_eq!(recorded.operations.len(), 1);
+        assert_eq!(recorded.operations[0].1["operation"], "lane.send");
     }
 }

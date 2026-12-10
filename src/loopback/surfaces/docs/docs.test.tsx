@@ -165,7 +165,7 @@ describe('doc reader', () => {
     sessionStorage.clear();
   });
 
-  it('mounts the comment + artifact overlay on /doc with the harness and path from the query', async () => {
+  it('mounts the artifact overlay on /doc with the harness and path from the query', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ hash: 'h1' }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const main = document.createElement('main');
@@ -177,7 +177,10 @@ describe('doc reader', () => {
     });
     await flush();
     expect(setTitle).toHaveBeenCalledWith('docs/a.md');
-    expect(document.querySelectorAll('.lb-feedback__pill')).toHaveLength(2);
+    expect(document.querySelectorAll('.lb-feedback__pill')).toHaveLength(1);
+    // Spec 418: no comment picker rides along.
+    expect(document.querySelector('.lb-feedback__pill')?.textContent).toContain('artifact');
+    expect(document.querySelector('.lb-feedback__box, .lb-feedback__hi')).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith('/doc-state?harness=hm-1&path=docs%2Fa.md', expect.anything());
     page.unmount();
     expect(document.querySelector('.lb-feedback')).toBeNull();

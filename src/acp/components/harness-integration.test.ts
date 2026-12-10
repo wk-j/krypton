@@ -241,6 +241,7 @@ describe('harness view integration (spec 301)', () => {
       images: [{
         imageId, itemId: 'tool-image', origin: 'bytes', path: null, discovery: 'explicit',
         state: 'live', mimeType: 'image/png', bytes: 1024, objectUrl: 'blob:live-image',
+        blob: null, contentId: null,
         label: 'image 1', source: 'tool', key: 'live-image', hintLabel: null,
       }],
     });

@@ -100,6 +100,47 @@ describe('Harness Web console shape (spec 414)', () => {
   });
 });
 
+describe('Harness Web image keyboard activation', () => {
+  it('lets a focused thumbnail open its viewer instead of moving focus into the composer', async () => {
+    let intersect: IntersectionObserverCallback;
+    const targets: Element[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: IntersectionObserverCallback) { intersect = callback; }
+      observe(element: Element): void { targets.push(element); }
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    const base = vi.mocked(op).getMockImplementation();
+    vi.mocked(op).mockImplementation(async (operation, params) => {
+      if (operation === 'lane.items') return {
+        items: [{
+          id: 'u-image', kind: 'user', text: '',
+          imagePreviews: [{ imageId: 'i1', contentId: 'r1', state: 'live', mimeType: 'image/png', bytes: 8, source: 'user' }],
+        }],
+        live: { user: null, assistant: null, thought: null }, truncated: false,
+      };
+      if (operation === 'lane.image') return {
+        imageId: 'i1', contentId: 'r1', mimeType: 'image/png', totalBytes: 8, offset: 0, data: btoa('\x89PNG\r\n\x1a\n'),
+      };
+      return base?.(operation, params);
+    });
+    await act(async () => root.render(<HarnessWebApp />));
+    await act(async () => {
+      intersect!(targets.map((target) => ({ target, isIntersecting: true } as IntersectionObserverEntry)), {} as IntersectionObserver);
+    });
+    const thumb = host.querySelector<HTMLElement>('.acp-harness__image-thumb')!;
+    expect(thumb).not.toBeNull();
+    thumb.focus();
+    thumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(document.querySelector<HTMLElement>('.acp-harness__image-viewer-overlay')?.hidden).toBe(false);
+    expect(document.activeElement).not.toBe(host.querySelector('textarea'));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    thumb.focus();
+    thumb.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    expect(document.querySelector<HTMLElement>('.acp-harness__image-viewer-overlay')?.hidden).toBe(false);
+  });
+});
+
 describe('Harness Web processing indicator', () => {
   it('lights the readout before any chunk, but not while idle, waiting, or stopped', async () => {
     await act(async () => root.render(<HarnessWebApp />));
@@ -343,5 +384,36 @@ describe('Harness Web question prompt (spec 413)', () => {
       data: JSON.stringify({ harnessId: 'harness', lane: 'OMP-1', kind: 'question_resolved', payload: { requestId: 4 } }),
     }));
     expect(reads()).toBe(before + 1);
+  });
+
+  it('stages images and files via file input and sends them with empty text (spec 415)', async () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const png = new File([pngBytes], 'shot.png', { type: 'image/png' });
+    const log = new File(['ERR line\n'], 'error.log', { type: 'text/plain' });
+
+    await act(async () => root.render(<HarnessWebApp />));
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input).not.toBeNull();
+    Object.defineProperty(input!, 'files', { value: [png, log], configurable: true });
+    await act(async () => {
+      input!.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    const staging = host.querySelector<HTMLElement>('.acp-harness__staging');
+    expect(staging?.hidden).toBe(false);
+    expect(host.querySelectorAll('.acp-harness__staged-image')).toHaveLength(2);
+
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea.acp-harness__input')!;
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(vi.mocked(op)).toHaveBeenCalledWith('lane.send', expect.objectContaining({
+      lane: 'OMP-1',
+      text: '',
+      images: [expect.objectContaining({ name: 'shot.png', mimeType: 'image/png' })],
+      files: [expect.objectContaining({ name: 'error.log', mimeType: 'text/plain' })],
+    }));
+    expect(host.querySelector<HTMLElement>('.acp-harness__staging')?.hidden).toBe(true);
   });
 });

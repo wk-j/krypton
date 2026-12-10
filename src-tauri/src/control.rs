@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Query, State},
+    extract::{DefaultBodyLimit, Query, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{
         sse::{Event as SseEvent, KeepAlive, Sse},
@@ -31,6 +31,15 @@ const EVENT_CHANNEL_CAP: usize = 1024;
 
 pub const API_VERSION: &str = "1.0";
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Spec 415: allow 32 MiB JSON bodies on `/control/v1/operations` so `lane.send`
+/// can carry up to 4 images + 4 files (24 MiB raw). Other routes stay at 2 MiB.
+pub const MAX_OPERATION_BODY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_STAGED_IMAGES: usize = 4;
+const MAX_STAGED_FILES: usize = 4;
+const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES: usize = 24 * 1024 * 1024;
+pub const PROMPT_IMAGES_DIR: &str = "/tmp/krypton-prompt-images";
+pub const PROMPT_ATTACHMENTS_DIR: &str = "/tmp/krypton-prompt-attachments";
 
 /// Stable capability registry shared by HTTP and trusted internal adapters.
 pub const ADVERTISED_OPERATIONS: &[&str] = &[
@@ -49,6 +58,7 @@ pub const ADVERTISED_OPERATIONS: &[&str] = &[
     "lane.cancel",
     "lane.transcript",
     "lane.items",
+    "lane.image",
     "lane.tool_detail",
     "permission.list",
     "permission.resolve",
@@ -468,7 +478,7 @@ async fn events(
 async fn operation(
     State(state): State<Arc<ServerState>>,
     headers: HeaderMap,
-    Json(request): Json<ControlRequest>,
+    Json(mut request): Json<ControlRequest>,
 ) -> impl IntoResponse {
     if !state.server.authenticated(&headers) {
         return (
@@ -479,6 +489,32 @@ async fn operation(
                 false,
             )),
         );
+    }
+    if request.operation == "lane.send" {
+        let mut params = std::mem::take(&mut request.params);
+        let materialized = tokio::task::spawn_blocking(move || {
+            materialize_lane_send_attachments(&mut params).map(|()| params)
+        })
+        .await;
+        match materialized {
+            Ok(Ok(params)) => request.params = params,
+            Ok(Err(message)) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(ControlReply::error("invalid_request", message, false)),
+                );
+            }
+            Err(error) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ControlReply::error(
+                        "attachment_stage_failed",
+                        format!("failed to stage attachments: {error}"),
+                        false,
+                    )),
+                );
+            }
+        }
     }
     let reply = state
         .server
@@ -600,7 +636,10 @@ pub fn start(
             });
             let mut router = Router::new()
                 .route("/control/v1/capabilities", get(capabilities))
-                .route("/control/v1/operations", post(operation))
+                .route(
+                    "/control/v1/operations",
+                    post(operation).layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
+                )
                 .route("/control/v1/events", get(events))
                 .route("/control/v1/computer/list", get(computer_list_for_lane))
                 .route("/control/v1/computer/exec", post(computer_exec_for_lane))
@@ -766,6 +805,277 @@ fn random_hex(bytes: usize) -> String {
     hex_bytes(&buf)
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MaterializedImage {
+    path: String,
+    mime_type: String,
+    name: String,
+    bytes: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MaterializedFile {
+    path: String,
+    mime_type: String,
+    name: String,
+    bytes: usize,
+    is_text: bool,
+}
+
+fn image_ext_for_mime(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => "png",
+    }
+}
+
+/// Sanitize a browser-supplied filename into one safe single-segment basename.
+/// Never allows path traversal, separators, leading dots, or control chars.
+fn sanitize_attachment_name(raw: &str, fallback: &str) -> String {
+    let segment = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = segment
+        .chars()
+        .filter(|&c| !c.is_control() && c != '\0' && c != '/' && c != '\\')
+        .collect();
+    let trimmed = cleaned.trim().trim_start_matches('.');
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return fallback.to_string();
+    }
+    let truncated: String = trimmed.chars().take(80).collect();
+    let final_name = truncated.trim();
+    if final_name.is_empty() {
+        fallback.to_string()
+    } else {
+        final_name.to_string()
+    }
+}
+
+fn ensure_private_dir(dir: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|e| format!("write {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("chmod {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn decode_base64_attachment(data: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    if data.len() > ((MAX_ATTACHMENT_BYTES * 4) / 3) + 16 {
+        return Err("attachment too large (max 5MB)".to_string());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| "attachment data must be valid base64".to_string())?;
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err("attachment too large (max 5MB)".to_string());
+    }
+    Ok(bytes)
+}
+
+/// Validate and materialize `lane.send` HTTP attachments into private `/tmp`
+/// directories before emitting `acp-control-request` (spec 415).
+/// Never trusts caller-supplied `path` or image `mimeType`.
+fn materialize_lane_send_attachments(params: &mut Value) -> Result<(), String> {
+    materialize_lane_send_attachments_in(
+        params,
+        std::path::Path::new(PROMPT_IMAGES_DIR),
+        std::path::Path::new(PROMPT_ATTACHMENTS_DIR),
+    )
+}
+
+struct MaterializedAttachments {
+    images: Option<Vec<MaterializedImage>>,
+    files: Option<Vec<MaterializedFile>>,
+}
+
+fn materialize_lane_send_attachments_in(
+    params: &mut Value,
+    images_dir: &std::path::Path,
+    files_dir: &std::path::Path,
+) -> Result<(), String> {
+    let Some(map) = params.as_object_mut() else {
+        return Ok(());
+    };
+    let has_images = map.get("images").is_some_and(|v| !v.is_null());
+    let has_files = map.get("files").is_some_and(|v| !v.is_null());
+    if !has_images && !has_files {
+        return Ok(());
+    }
+
+    let mut total_bytes: usize = 0;
+    let mut created_paths: Vec<PathBuf> = Vec::new();
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+
+    let result: Result<MaterializedAttachments, String> = (|| {
+        let mut out_images: Option<Vec<MaterializedImage>> = None;
+        if let Some(raw_images) = map.get("images").filter(|v| !v.is_null()) {
+            let arr = raw_images
+                .as_array()
+                .ok_or_else(|| "images must be an array".to_string())?;
+            if arr.len() > MAX_STAGED_IMAGES {
+                return Err(format!("max {MAX_STAGED_IMAGES} images per message"));
+            }
+            let mut staged = Vec::with_capacity(arr.len());
+            if !arr.is_empty() {
+                ensure_private_dir(images_dir)?;
+            }
+            for item in arr {
+                let obj = item
+                    .as_object()
+                    .ok_or_else(|| "image must be an object".to_string())?;
+                if obj.get("path").is_some_and(|v| !v.is_null()) {
+                    return Err("image path is not accepted over HTTP".to_string());
+                }
+                let data = obj
+                    .get("data")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| "image data must be base64".to_string())?;
+                let bytes = decode_base64_attachment(data)?;
+                if bytes.is_empty() {
+                    return Err("image data must not be empty".to_string());
+                }
+                total_bytes = total_bytes.saturating_add(bytes.len());
+                if total_bytes > MAX_TOTAL_ATTACHMENT_BYTES {
+                    return Err("total attachments too large (max 24MB)".to_string());
+                }
+                let mime = crate::acp::sniff_image_magic(&bytes)
+                    .ok_or_else(|| "image must be PNG, JPEG, GIF, or WebP".to_string())?;
+                let ext = image_ext_for_mime(mime);
+                let default_name = format!("image.{ext}");
+                let name = obj
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(|n| sanitize_attachment_name(n, &default_name))
+                    .unwrap_or(default_name);
+                let file_path = images_dir.join(format!("{ts}-{}.{ext}", random_hex(6)));
+                write_private_file(&file_path, &bytes)?;
+                created_paths.push(file_path.clone());
+                staged.push(MaterializedImage {
+                    path: file_path.to_string_lossy().into_owned(),
+                    mime_type: mime.to_string(),
+                    name,
+                    bytes: bytes.len(),
+                });
+            }
+            out_images = Some(staged);
+        }
+
+        let mut out_files: Option<Vec<MaterializedFile>> = None;
+        if let Some(raw_files) = map.get("files").filter(|v| !v.is_null()) {
+            let arr = raw_files
+                .as_array()
+                .ok_or_else(|| "files must be an array".to_string())?;
+            if arr.len() > MAX_STAGED_FILES {
+                return Err(format!("max {MAX_STAGED_FILES} files per message"));
+            }
+            let mut staged = Vec::with_capacity(arr.len());
+            if !arr.is_empty() {
+                ensure_private_dir(files_dir)?;
+            }
+            for item in arr {
+                let obj = item
+                    .as_object()
+                    .ok_or_else(|| "file must be an object".to_string())?;
+                if obj.get("path").is_some_and(|v| !v.is_null()) {
+                    return Err("file path is not accepted over HTTP".to_string());
+                }
+                let raw_name = obj
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| "file name is required".to_string())?;
+                let data = obj
+                    .get("data")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "file data must be base64".to_string())?;
+                let bytes = decode_base64_attachment(data)?;
+                total_bytes = total_bytes.saturating_add(bytes.len());
+                if total_bytes > MAX_TOTAL_ATTACHMENT_BYTES {
+                    return Err("total attachments too large (max 24MB)".to_string());
+                }
+                let is_text = !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok();
+                let name = sanitize_attachment_name(raw_name, "attachment.bin");
+                let mime_type = obj
+                    .get("mimeType")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        if is_text {
+                            "text/plain".to_string()
+                        } else {
+                            "application/octet-stream".to_string()
+                        }
+                    });
+                let slot_dir = files_dir.join(format!("{ts}-{}", random_hex(6)));
+                ensure_private_dir(&slot_dir)?;
+                let file_path = slot_dir.join(&name);
+                write_private_file(&file_path, &bytes)?;
+                created_paths.push(file_path.clone());
+                staged.push(MaterializedFile {
+                    path: file_path.to_string_lossy().into_owned(),
+                    mime_type,
+                    name,
+                    bytes: bytes.len(),
+                    is_text,
+                });
+            }
+            out_files = Some(staged);
+        }
+
+        Ok(MaterializedAttachments {
+            images: out_images,
+            files: out_files,
+        })
+    })();
+
+    match result {
+        Ok(MaterializedAttachments { images, files }) => {
+            if let Some(images) = images {
+                map.insert("images".to_string(), json!(images));
+            }
+            if let Some(files) = files {
+                map.insert("files".to_string(), json!(files));
+            }
+            Ok(())
+        }
+        Err(message) => {
+            for path in created_paths {
+                let _ = std::fs::remove_file(&path);
+                if let Some(parent) = path.parent() {
+                    if parent != images_dir && parent != files_dir {
+                        let _ = std::fs::remove_dir(parent);
+                    }
+                }
+            }
+            Err(message)
+        }
+    }
+}
+
 fn hex_bytes(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -845,5 +1155,116 @@ mod tests {
         assert!(server.token_matches(Some("secret")));
         assert!(!server.token_matches(Some("nope")));
         assert!(!server.token_matches(None));
+    }
+
+    #[test]
+    fn sanitize_attachment_name_strips_traversal_and_control() {
+        assert_eq!(
+            sanitize_attachment_name("../../etc/passwd", "fallback.bin"),
+            "passwd"
+        );
+        assert_eq!(
+            sanitize_attachment_name("C:\\Users\\wk\\notes.md", "fallback.bin"),
+            "notes.md"
+        );
+        assert_eq!(
+            sanitize_attachment_name("...hidden.txt", "fallback.bin"),
+            "hidden.txt"
+        );
+        assert_eq!(
+            sanitize_attachment_name("..", "fallback.bin"),
+            "fallback.bin"
+        );
+        assert_eq!(
+            sanitize_attachment_name("bad\0name\n.log", "fallback.bin"),
+            "badname.log"
+        );
+    }
+
+    #[test]
+    fn materialize_attachments_validates_and_writes_descriptors() {
+        use base64::Engine;
+        let root = std::env::temp_dir().join(format!("krypton-ctrl-att-{}", random_hex(6)));
+        let img_dir = root.join("images");
+        let file_dir = root.join("files");
+        let png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+        let mut params = json!({
+            "lane": "Claude-1",
+            "text": "",
+            "images": [{
+                "data": base64::engine::general_purpose::STANDARD.encode(png),
+                "mimeType": "image/jpeg",
+                "name": "../shot.png"
+            }],
+            "files": [{
+                "data": base64::engine::general_purpose::STANDARD.encode(b"hello world\n"),
+                "mimeType": "text/plain",
+                "name": "../../error.log"
+            }]
+        });
+        materialize_lane_send_attachments_in(&mut params, &img_dir, &file_dir).unwrap();
+        let img = &params["images"][0];
+        assert_eq!(img["mimeType"], "image/png"); // magic bytes win over declared jpeg
+        assert_eq!(img["name"], "shot.png");
+        assert_eq!(img["bytes"], png.len());
+        assert!(img.get("data").is_none());
+        let img_path = PathBuf::from(img["path"].as_str().unwrap());
+        assert!(img_path.starts_with(&img_dir));
+        assert_eq!(std::fs::read(&img_path).unwrap(), png);
+
+        let file = &params["files"][0];
+        assert_eq!(file["name"], "error.log");
+        assert_eq!(file["isText"], true);
+        assert_eq!(file["bytes"], 12);
+        assert!(file.get("data").is_none());
+        let file_path = PathBuf::from(file["path"].as_str().unwrap());
+        assert!(file_path.starts_with(&file_dir));
+        assert_eq!(
+            std::fs::read_to_string(&file_path).unwrap(),
+            "hello world\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn materialize_attachments_rejects_svg_and_caller_paths() {
+        use base64::Engine;
+        let root = std::env::temp_dir().join(format!("krypton-ctrl-rej-{}", random_hex(6)));
+        let img_dir = root.join("images");
+        let file_dir = root.join("files");
+
+        let mut svg_params = json!({
+            "images": [{
+                "data": base64::engine::general_purpose::STANDARD.encode(b"<svg/>"),
+                "mimeType": "image/png"
+            }]
+        });
+        let err =
+            materialize_lane_send_attachments_in(&mut svg_params, &img_dir, &file_dir).unwrap_err();
+        assert!(err.contains("PNG, JPEG, GIF, or WebP"));
+
+        let png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let mut path_params = json!({
+            "images": [{
+                "data": base64::engine::general_purpose::STANDARD.encode(png),
+                "path": "/etc/passwd"
+            }]
+        });
+        let err = materialize_lane_send_attachments_in(&mut path_params, &img_dir, &file_dir)
+            .unwrap_err();
+        assert!(err.contains("path is not accepted"));
+
+        let mut too_many = json!({
+            "files": (0..5).map(|i| json!({
+                "name": format!("f{i}.txt"),
+                "data": base64::engine::general_purpose::STANDARD.encode(b"ok")
+            })).collect::<Vec<_>>()
+        });
+        let err =
+            materialize_lane_send_attachments_in(&mut too_many, &img_dir, &file_dir).unwrap_err();
+        assert!(err.contains("max 4 files"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

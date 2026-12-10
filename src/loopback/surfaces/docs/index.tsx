@@ -10,8 +10,8 @@
 // or one rendered markdown file (`/doc`; its raw HTML/JS runs — ADR-0010).
 // This page hydrates it: the index filter (both indexes — the old page's
 // script returned early on `/journal`), ↑/↓/Enter selection,
-// type-anywhere-to-filter, local dates, and on `/doc` the comment + artifact
-// overlay.
+// type-anywhere-to-filter, local dates, and on `/doc` the artifact overlay
+// (with the page's live reload).
 //
 // Spec 361: the page renders only portals — the filter into the empty Rust
 // slot, the overlay into `<body>`. The Rust rows are never rendered by React:
@@ -76,7 +76,7 @@ export function DocsPage({ main, at = location }: DocsPageProps): JSX.Element {
     const harness = query.get('harness') ?? '';
     const path = query.get('path') ?? '';
     const scope = main.querySelector<HTMLElement>(`article.${PROSE_CLASS}`);
-    return harness && path && scope ? { harness, path, scope } : null;
+    return harness && path && scope ? { harness, path } : null;
   }, [main, pathname, search]);
 
   return (
@@ -88,7 +88,6 @@ export function DocsPage({ main, at = location }: DocsPageProps): JSX.Element {
               key={`${overlay.harness}:${overlay.path}`}
               harness={overlay.harness}
               path={overlay.path}
-              scope={overlay.scope}
             />,
             document.body,
           )

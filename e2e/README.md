@@ -70,7 +70,7 @@ browse every case, run, check, log and evidence file in the browser, use
 | Case | What it proves |
 |---|---|
 | `control-api-roundtrip` | `capabilities`, Rust-side validation, then `harness.list` / `peer.list` / `lane.list` through the frontend bridge with consistent lanes, plus the SSE `ready` event |
-| `loopback-api-authorization` | The control API rejects a missing, forged or scheme-less bearer. The computer routes need a live lane capability on top of the bearer. Neither server grants CORS to a foreign origin. A cross-site `text/plain` POST to `/doc-feedback` is refused. Capability routes (`termctrl`, `acp-wire`, `hurl`, `artifact`) return `404` with an empty body for an unknown token. Neither port accepts connections on a non-loopback address. |
+| `loopback-api-authorization` | The control API rejects a missing, forged or scheme-less bearer. The computer routes need a live lane capability on top of the bearer. Neither server grants CORS to a foreign origin. A cross-site `text/plain` POST to `/doc-artifact` is refused. Capability routes (`termctrl`, `acp-wire`, `hurl`, `artifact`) return `404` with an empty body for an unknown token. Neither port accepts connections on a non-loopback address. |
 
 ## Adding a case
 

@@ -78,11 +78,6 @@ impl<'a> AppPage<'a> {
         self
     }
 
-    pub(crate) fn with_lang(mut self, lang: &'a str) -> Self {
-        self.lang = lang;
-        self
-    }
-
     pub(crate) fn with_csp(mut self, csp: &'a str) -> Self {
         self.csp = Some(csp);
         self

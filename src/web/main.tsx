@@ -19,6 +19,7 @@ import '../acp/components/lane-shell/lane-shell.css';
 import '../acp/components/composer/composer.css';
 import '../acp/components/composer-meta/composer-meta.css';
 import '../acp/components/draft-line/draft-line.css';
+import '../acp/components/staging-strip/staging-strip.css';
 import '../acp/components/decision-composer/decision-composer.css';
 import '../acp/components/question-row/question-row.css';
 import './web.css';

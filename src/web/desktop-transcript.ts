@@ -26,6 +26,7 @@ import type { Disposer } from '../ui/component';
 import type { LaneItemsReply, WireItem } from '../acp/control-transcript-items';
 import type { HarnessTranscriptItem, SvgFenceEntry } from '../acp/harness-view-types';
 import type { FollowUpAction } from '../acp/assist/types';
+import { TranscriptImages } from './transcript-images';
 
 export type LiveIds = LaneItemsReply['live'];
 type LiveKind = keyof LiveIds;
@@ -90,6 +91,7 @@ export interface FollowUpPick {
 
 export interface DesktopTranscriptOptions {
   readonly projectDir: string | null;
+  readonly lane: string;
   /** A follow-up button was pressed; the page decides what that does on the web. */
   readonly onFollowUp?: (pick: FollowUpPick) => void;
   /** A short confirmation or error (figure copied, mermaid failed). */
@@ -116,6 +118,7 @@ export class DesktopTranscript {
   /** Spec 283/294: the figure viewer a card's preview (or its zoom hint) opens. */
   private readonly viewer: HarnessImageViewer;
   private readonly viewerKeys: Disposer[];
+  private readonly images: TranscriptImages;
 
   constructor(host: HTMLElement, options: DesktopTranscriptOptions) {
     this.projectDir = options.projectDir;
@@ -134,12 +137,14 @@ export class DesktopTranscript {
     // Agent links: http/https/mailto open in a new tab, anything else stays inert,
     // so a click never navigates the page away from the lane.
     this.root.addEventListener('click', this.onClick);
-    // Figures only: this page shows no lane images, and a released one has no
-    // file to open. The overlay covers the whole page (the `.acp-harness` root
-    // React owns is not ours to append to), so it lives on the body.
+    this.root.addEventListener('keydown', this.onImageKey);
+    // One viewer for generated figures and browser-owned raster previews.
     this.viewer = new HarnessImageViewer({
-      laneImages: () => [],
-      ensureLive: () => Promise.resolve(false),
+      laneImages: () => this.items.flatMap((item) => item.images ?? []),
+      ensureLive: (image) => this.images.ensureLive(image).then((ok) => {
+        if (!ok && this.viewer.currentImageId === image.imageId) this.viewer.close();
+        return ok;
+      }),
       openPath: () => undefined,
       hasSvgFence: (itemId, index) => this.findSvgFence(itemId, index) !== undefined,
       showSvgSource: (itemId, index) => {
@@ -149,6 +154,18 @@ export class DesktopTranscript {
       onClose: () => undefined,
     });
     document.body.append(this.viewer.el);
+    this.images = new TranscriptImages({
+      lane: options.lane,
+      root: host.closest<HTMLElement>('.acp-harness__lane-body'),
+      changed: (item) => {
+        this.rowFor(item.id)?.update(this.props(item));
+        const current = this.items.flatMap((entry) => entry.images ?? []).find((image) => image.imageId === this.viewer.currentImageId);
+        // A retry stays on its loading tile until ensureLive settles.
+        if (!current || current.state !== 'released') this.viewer.refresh();
+      },
+      pinned: () => this.viewer.currentImageId,
+      notice: (text) => this.onNotice?.(text, 'error'),
+    });
     const page = keymap();
     this.viewerKeys = [
       page.addModal(() => this.viewer.isOpen),
@@ -169,9 +186,15 @@ export class DesktopTranscript {
 
   /** A fresh snapshot (first load, gap, lane switch): every row is rebuilt. */
   replace(reply: LaneItemsReply): void {
+    this.viewer.close();
+    this.images.clear();
     disposeList(this.body);
     this.seen.clear();
-    this.items = reply.items.map((item) => ({ ...item }) as HarnessTranscriptItem);
+    this.items = reply.items.map((snapshot) => {
+      const { imagePreviews, ...item } = snapshot;
+      this.images.update(item, imagePreviews);
+      return item;
+    });
     this.live = reply.live;
     this.mounted = false;
     this.render();
@@ -204,9 +227,10 @@ export class DesktopTranscript {
     const followUpsMoved: string[] = [];
     const tail = reply.items.map((snapshot): HarnessTranscriptItem => {
       const local = byId.get(snapshot.id);
-      if (!local) return { ...snapshot } as HarnessTranscriptItem;
-      if (mergeItem(local, snapshot, liveIds.has(snapshot.id)).has('followUps')) followUpsMoved.push(local.id);
-      return local;
+      const item = local ?? { id: snapshot.id, kind: snapshot.kind, text: snapshot.text };
+      if (mergeItem(item, snapshot, liveIds.has(snapshot.id)).has('followUps')) followUpsMoved.push(item.id);
+      this.images.update(item, snapshot.imagePreviews);
+      return item;
     });
     // Items inside the tail window that the snapshot dropped (a missed steer) go.
     this.items = [...this.items.slice(0, start), ...tail];
@@ -264,6 +288,8 @@ export class DesktopTranscript {
 
   dispose(): void {
     this.root.removeEventListener('click', this.onClick);
+    this.root.removeEventListener('keydown', this.onImageKey);
+    this.images.dispose();
     for (const dispose of this.viewerKeys) dispose();
     this.viewer.dispose();
     this.viewer.el.remove();
@@ -295,6 +321,12 @@ export class DesktopTranscript {
       },
       update: (row, item) => row.update(this.props(item)),
     });
+    for (const item of this.items) {
+      const row = this.rowFor(item.id);
+      if (row) this.images.observe(item.id, row.el);
+    }
+    this.images.retain(this.items);
+    this.viewer.refresh();
   }
 
   private props(item: HarnessTranscriptItem): RowProps {
@@ -348,7 +380,34 @@ export class DesktopTranscript {
     }
   }
 
+  private openImage(target: Element | null): boolean {
+    const tile = target?.closest<HTMLElement>('[data-image-id]');
+    if (!tile || !this.root.contains(tile)) return false;
+    const itemId = tile.closest<HTMLElement>('[data-msg-id]')?.dataset.msgId;
+    const image = this.items.find((item) => item.id === itemId)?.images?.find((entry) => entry.imageId === tile.dataset.imageId);
+    if (!image) return false;
+    if (image.state === 'live') this.viewer.open(image.imageId);
+    else if (image.state === 'released' && image.origin === 'path') {
+      void this.images.ensureLive(image).then((ok) => {
+        if (ok && this.items.some((item) => item.images?.includes(image))) this.viewer.open(image.imageId);
+      });
+    }
+    return true;
+  }
+
+  private readonly onImageKey = (event: KeyboardEvent): void => {
+    if ((event.key === 'Enter' || event.key === ' ') && !event.metaKey && !event.ctrlKey && !event.altKey
+      && this.openImage(event.target as Element | null)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
   private readonly onClick = (event: MouseEvent): void => {
+    if (this.openImage(event.target as Element | null)) {
+      event.preventDefault();
+      return;
+    }
     // Spec 283: a figure card — the preview zooms; the toolbar flips Source / Preview and copies.
     const svgButton = (event.target as Element | null)?.closest?.<HTMLElement>('[data-svg-toggle], [data-svg-copy], [data-svg-zoom]');
     const svgMsg = svgButton?.closest<HTMLElement>('[data-msg-id]');

@@ -176,15 +176,6 @@ pub fn open_url(url: String) -> Result<(), String> {
     open::that(&url).map_err(|e| format!("Failed to open '{url}': {e}"))
 }
 
-/// spec 298: list the active global lane lessons and regenerate `INDEX.md`.
-#[tauri::command]
-pub async fn list_lessons() -> Result<crate::lessons::LessonsSnapshot, String> {
-    let dir = crate::lessons::default_dir().ok_or("Cannot resolve the home directory")?;
-    tauri::async_runtime::spawn_blocking(move || crate::lessons::snapshot(&dir))
-        .await
-        .map_err(|e| format!("Task join error: {e}"))?
-}
-
 /// Get the foreground process of a PTY session.
 #[tauri::command]
 pub fn get_foreground_process(
@@ -1133,6 +1124,44 @@ pub async fn read_image_file(path: String) -> Result<tauri::ipc::Response, Strin
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Spec 415: max bytes for inlining a staged UTF-8 text attachment into an ACP
+/// embedded `resource` block. Larger files ride as `resource_link`.
+const STAGED_ATTACHMENT_TEXT_MAX_BYTES: u64 = 256 * 1024;
+
+fn read_staged_attachment_text_sync(path: &str, root: &std::path::Path) -> Result<String, String> {
+    let canonical_root = std::fs::canonicalize(root).map_err(|_| "not found".to_string())?;
+    let canonical = std::fs::canonicalize(path).map_err(|_| "not found".to_string())?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err("path outside staged attachments directory".into());
+    }
+    let meta = std::fs::metadata(&canonical).map_err(|_| "not found".to_string())?;
+    if !meta.is_file() {
+        return Err("not found".into());
+    }
+    if meta.len() > STAGED_ATTACHMENT_TEXT_MAX_BYTES {
+        return Err("too large".into());
+    }
+    let bytes = std::fs::read(&canonical).map_err(|_| "not found".to_string())?;
+    if bytes.contains(&0) {
+        return Err("not text".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "not utf8".to_string())
+}
+
+/// Read one staged UTF-8 text attachment materialized by `control.rs` under
+/// `/tmp/krypton-prompt-attachments/` (spec 415). Never reads outside that dir.
+#[tauri::command]
+pub async fn read_staged_attachment_text(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        read_staged_attachment_text_sync(
+            &path,
+            std::path::Path::new(crate::control::PROMPT_ATTACHMENTS_DIR),
+        )
+    })
+    .await
+    .map_err(|e| format!("read_staged_attachment_text task: {e}"))?
+}
+
 /// Result returned by capture_screen: the saved path and base64-encoded PNG.
 #[derive(serde::Serialize)]
 pub struct CaptureResult {
@@ -2045,7 +2074,6 @@ pub async fn xenon_push(
     };
 
     let mut resources = Vec::new();
-    let mut collection_failures = Vec::new();
     for kind in &kinds {
         if kind == "attention" {
             // Attention flags never touch disk — the frontend hands them over.
@@ -2066,12 +2094,6 @@ pub async fn xenon_push(
             resources.extend(found);
             continue;
         }
-        if kind == "timeline" {
-            let collected = crate::xenon::collect_timeline(&cwd_path, slug.as_deref())?;
-            resources.extend(collected.resources);
-            collection_failures.extend(collected.failures);
-            continue;
-        }
         resources.extend(crate::xenon::collect(
             &cwd_path,
             kind,
@@ -2085,8 +2107,6 @@ pub async fn xenon_push(
         project: publisher.project().to_string(),
         ..Default::default()
     };
-    report.failed = collection_failures.len();
-    report.items.extend(collection_failures);
     for resource in resources {
         let item = publisher.push_resource(resource).await;
         match &item.outcome {

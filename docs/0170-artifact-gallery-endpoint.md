@@ -58,6 +58,8 @@ Shipped as-is (Option A) because:
 
 **Sharpest edge (conscious sign-off):** the token is not only a read-capability — `POST /artifact/feedback/<token>` is a **turn-injection capability** (it queues a comment batch into the owning lane's prompt queue). So `/artifacts` widens the loopback surface from "read an artifact you have the token for" to "harvest every token, then inject feedback into any lane." Consistent with the existing `/telemetry` posture, but a deliberate, recorded acceptance rather than an accident. No Host-header/rebinding guard (pre-existing for `/telemetry`, out of scope here). Tightening to Option B (drop the token, route opens through a one-time view-token redirect) remains a future option if the loopback threat model changes.
 
+> **Update (spec 418, 2026-12-10):** `POST /artifact/feedback/<token>` was removed. A harvested token can now only read the artifact and poll `/artifact/state`; it can no longer queue anything into a lane.
+
 ## Caveats (from cross-review, documented by design)
 
 1. **Unbounded on-disk growth.** With `sweep_stale_artifacts` gone, `.krypton/artifacts/<harnessId>/<lane>/*.html` accumulates forever across restarts. There is no in-app GC, retention policy, or bound. Reclaiming disk is a manual `rm -rf .krypton/artifacts/`. The `.gitignore` is still auto-managed (so no git pollution). A future age/size-based GC is the natural follow-up if growth becomes a problem. *(Spec 173 makes this growth more visible — every accumulated artifact now rehydrates and re-lists on startup, by explicit user direction: no retention.)*

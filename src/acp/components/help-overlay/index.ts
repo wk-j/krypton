@@ -227,10 +227,6 @@ function buildSections(): readonly HelpSection[] {
         term: '#panels [hide | show | toggle] <left | right | panel>',
         desc: 'Hide or restore the left panel (Zen lane rail), the right panel (Session/Ticket/Rails/Assistants/Git dock), or one of plan · peek · thought · grammar · queue · session · ticket · rails · assistants · git (nine have titlebar icons; Assistants does not)',
       },
-      {
-        term: '#timeline [open | trace | conflicts | auto]',
-        desc: 'เปิดดูหรือไล่ประวัติ ตรวจข้อขัดกัน และเลือกให้บันทึกอัตโนมัติหรือเฉพาะเมื่อสั่งของ project ในเครื่อง',
-      },
       { term: '#queue [clear | edit N]', desc: 'Manage prompts queued while the lane is busy' },
       { term: '#unqueue [N]', desc: 'Remove the last (or Nth) queued prompt' },
       { term: '!cmd', desc: 'Run shell command in project cwd, output goes to transcript' },

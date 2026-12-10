@@ -162,6 +162,8 @@ export interface HarnessTranscriptItem {
   imageOverflow?: number;
   /** spec 281: tool path candidates held until the call reaches terminal status. */
   pendingImagePaths?: PendingImagePath[];
+  /** spec 415: path-free, byte-free summary of images/files sent with a user prompt. */
+  attachments?: PromptAttachmentSummary[];
   telegramProvenance?: TelegramControlCaller;
   /** spec 278: a user row sent into a running turn — 'pending' until the
    *  adapter takes it. A steer that misses is removed and re-queued. */
@@ -274,7 +276,7 @@ export interface FsActivityPayload {
   error?: string;
 }
 
-export type HarnessToolFamily = 'memory' | 'peer' | 'attention' | 'review' | 'timeline' | 'lessons';
+export type HarnessToolFamily = 'memory' | 'peer' | 'attention' | 'review';
 export type PermissionDecision = 'pending' | 'accepted' | 'rejected' | 'auto_allowed' | 'failed';
 
 export interface PermissionPayload {
@@ -450,6 +452,25 @@ export interface StagedImage {
   data: string;
   mimeType: string;
   path: string | null;
+  /** Optional display name (set for Harness Web uploads; desktop uses basename(path)). */
+  name?: string;
+}
+
+/** spec 415 — non-image file staged via `/control/v1/operations` under `/tmp/krypton-prompt-attachments/`. */
+export interface StagedFile {
+  path: string;
+  name: string;
+  mimeType: string;
+  bytes: number;
+  isText: boolean;
+}
+
+/** spec 415 — path-free, byte-free user-row attachment summary safe for `lane.items` (ADR-0034). */
+export interface PromptAttachmentSummary {
+  readonly kind: 'image' | 'file';
+  readonly name: string;
+  readonly mimeType: string;
+  readonly bytes: number;
 }
 
 /** spec 281 — png/jpeg/gif/webp only; SVG and everything else is rejected. */
@@ -472,6 +493,10 @@ export interface HarnessImage {
   bytes: number;
   /** Non-null only while `live`. */
   objectUrl: string | null;
+  /** The same Blob used by the object URL; cleared when bytes are released. */
+  blob: Blob | null;
+  /** Fresh revision whenever bytes become live; cleared with the Blob. */
+  contentId: string | null;
   label: string;
   source: 'agent' | 'user' | 'tool';
   /** Dedupe key within a row: `b:<mime>:<len>:<head>:<tail>` or `p:<path>`. */
@@ -1101,6 +1126,8 @@ export interface QueuedPrompt {
   text: string;
   /** Frozen snapshot of staged images at enqueue (isolated from later composer edits). */
   images: StagedImage[];
+  /** spec 415: staged non-image files attached to a queued prompt. */
+  files?: StagedFile[];
   /** Lane display names resolved via parseMentionFanOut AT ENQUEUE (empty if not a
    *  mention); drives the →lane row tag without re-parsing at render. */
   mentionTargets: string[];

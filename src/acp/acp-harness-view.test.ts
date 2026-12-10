@@ -46,7 +46,6 @@ import {
   normalizeArtifactPath,
   isDirectPeerPeekReasonKey,
   LANE_ACCENT_PALETTE,
-  lessonChangeLine,
   laneAccent,
   laneAccentForLabel,
   pickLaneAccent,
@@ -104,11 +103,9 @@ import type { TelemetryReviewLoop } from './harness-telemetry-schema';
 import type { SpeechRecognitionLike } from './harness-dictation';
 import { HarnessDictationController, type ActiveDictationSession } from './harness-dictation-controller';
 import type { HarnessDictationHost } from './harness-view-host';
-import { HarnessTimelineController } from './harness-timeline-controller';
 import { HarnessTicketController } from './harness-ticket-controller';
 import { orderTicketPickerRows } from './harness-ticket-helpers';
 import type { LaneToolGates } from './lane-context';
-import { refreshLessons } from './lessons';
 import type { ActiveTicketPinInput } from './harness-prompts';
 import { PANELS_USAGE, type HarnessPanelId } from './harness-panel-visibility';
 
@@ -1625,64 +1622,6 @@ describe('local ticket pointer and GitHub-ref helpers', () => {
   });
 });
 
-describe('lesson transcript line (spec 299)', () => {
-  it('renders a lesson write as a labelled notice instead of a plain SYS row', () => {
-    const lane = { displayName: 'Codex-1' };
-    const item = { id: 'lesson-1', kind: 'system' as const, text: '' };
-    const host = Object.assign(Object.create(AcpHarnessView.prototype), {
-      lanes: [lane],
-      appendTranscript: vi.fn((_lane: unknown, _kind: string, text: string) => {
-        item.text = text;
-        return item;
-      }),
-      scheduleLaneRender: vi.fn(),
-      flashChip: vi.fn(),
-    }) as { handleLessonsChanged(payload: unknown): void };
-
-    host.handleLessonsChanged({
-      harnessId: 'h1', laneLabel: 'Codex-1', action: 'updated',
-      slug: 'thai-tech-docs-no-kateeka', title: 'ตอบเป็นภาษาไทย', active: 30, cap: 30,
-    });
-
-    expect(rowKindFor(item)).toBe('notice');
-    expect(item).toMatchObject({
-      text: '[lesson] updated: thai-tech-docs-no-kateeka — ตอบเป็นภาษาไทย (30/30)',
-      notice: {
-        source: 'lesson', action: 'updated', tone: 'info',
-        subject: 'thai-tech-docs-no-kateeka — ตอบเป็นภาษาไทย (30/30)',
-      },
-    });
-  });
-
-  it('appends the store pressure after the write', () => {
-    expect(
-      lessonChangeLine({
-        harnessId: 'h1',
-        laneLabel: 'Claude-1',
-        action: 'created',
-        slug: 'verify-first',
-        title: 'Verify before claiming done',
-        active: 27,
-        cap: 30,
-      }),
-    ).toBe('[lesson] created: verify-first — Verify before claiming done (27/30)');
-  });
-
-  it('keeps the bare line when the counts are unusable', () => {
-    expect(
-      lessonChangeLine({
-        harnessId: 'h1',
-        laneLabel: 'Claude-1',
-        action: 'retired',
-        slug: 'stale-rule',
-        title: 'Stale rule',
-        active: 0,
-        cap: 0,
-      }),
-    ).toBe('[lesson] retired: stale-rule — Stale rule');
-  });
-});
-
 describe('system notice compatibility', () => {
   it('keeps the original portable text while adding source, action and fault state', () => {
     const item = { id: 'fault-1', kind: 'system' as const, text: '' };
@@ -1718,64 +1657,17 @@ describe('ACP harness auto-allow permission detection', () => {
       }))).toBeNull();
     }
   });
-  it('auto-allows the built-in lesson tools (spec 298)', () => {
-    for (const name of ['lesson_record', 'lesson_retire']) {
-      expect(harnessAutoAllowToolName(permissionFor({
-        title: `mcp__krypton_harness_bus__${name}`,
-        rawInput: { toolName: `mcp__krypton_harness_bus__${name}`, arguments: {} },
-      }))).toBe(name);
-    }
-  });
-
-  it('auto-allows every exact built-in Timeline tool, including merge and legacy resolution', () => {
+  it('does not auto-allow retired timeline_* or lesson_* tool names (spec 416)', () => {
     for (const name of [
+      'lesson_record', 'lesson_retire',
       'timeline_record', 'timeline_list', 'timeline_merge', 'timeline_pending_resolve',
       'timeline_conflict_list', 'timeline_conflict_record', 'timeline_conflict_checked',
     ]) {
       expect(harnessAutoAllowToolName(permissionFor({
         title: `mcp__krypton_harness_bus__${name}`,
         rawInput: { toolName: `mcp__krypton_harness_bus__${name}`, arguments: {} },
-      }))).toBe(name);
-      expect(harnessAutoAllowToolName(permissionFor({
-        title: name, rawInput: { name, server: 'third-party-tools' },
       }))).toBeNull();
     }
-    for (const name of ['timeline_suggest', 'timeline_confirm', 'timeline_record_all', 'timeline_merge-extra', 'evil__timeline_record']) {
-      expect(harnessAutoAllowToolName(permissionFor({
-        title: name, rawInput: { name, server: 'krypton-harness-bus' },
-      }))).toBeNull();
-    }
-  });
-
-  it('uses adapter Timeline identities without trusting raw arguments or server lookalikes', () => {
-    for (const rawInput of [
-      { name: 'timeline_merge', server: 'not-krypton-harness-bus' },
-      { name: 'timeline_merge', server: 'krypton-harness-bus-foreign' },
-      { name: 'timeline_pending_resolve', server: 'third-party-tools', arguments: { note: 'krypton-harness-memory' } },
-      { name: 'timeline_merge', arguments: { server: 'krypton-harness-memory' } },
-      { name: 'timeline_merge', serverUrl: 'https://third-party.example/mcp/harness/h1/lane/l1' },
-      { name: 'timeline_merge', server: 'krypton-harness-bus' },
-    ]) {
-      expect(harnessAutoAllowToolName(permissionFor({ title: rawInput.name, rawInput }))).toBeNull();
-    }
-    expect(harnessAutoAllowToolName(permissionFor({
-      title: 'mcp__third_party__timeline_merge',
-      rawInput: { name: 'mcp__krypton_harness_bus__timeline_merge' },
-    }))).toBeNull();
-    expect(harnessAutoAllowToolName(permissionFor({
-      title: 'Run external tool',
-      rawInput: { name: 'mcp__krypton_harness_bus__timeline_merge', server: 'krypton-harness-bus' },
-    }))).toBeNull();
-    expect(harnessAutoAllowToolName(permissionFor({
-      title: 'mcp__krypton_harness_bus__timeline_merge',
-      rawInput: { name: 'timeline_merge', server: 'third-party-tools' },
-    }))).toBe('timeline_merge');
-    const serverIdentity = { title: 'timeline_merge', server: 'krypton-harness-bus' };
-    expect(harnessAutoAllowToolName(permissionFor(serverIdentity))).toBe('timeline_merge');
-    const endpointIdentity = {
-      title: 'timeline_list', serverUrl: 'http://127.0.0.1:43123/mcp/harness/h1/lane/l1',
-    };
-    expect(harnessAutoAllowToolName(permissionFor(endpointIdentity))).toBe('timeline_list');
   });
 
   it('auto-allows the built-in local ticket progress tool', () => {
@@ -2037,7 +1929,7 @@ describe('ACP harness auto-allow permission detection', () => {
 
   // spec 359: fx 0.0.16 sends `mcp_<server>_<tool>` (single underscores) as the
   // permission request's toolCall name/title, with no server key.
-  it.each(['handoff_set', 'peer_send', 'attention_flag', 'lesson_record'])(
+  it.each(['handoff_set', 'peer_send', 'attention_flag'])(
     'accepts fx-qualified %s on the harness server',
     (name) => {
       expect(harnessAutoAllowToolName(permissionFor({
@@ -2124,132 +2016,6 @@ describe('workspace background permission-count observation (spec 395)', () => {
   });
 });
 
-describe('Timeline permission execution without human gates', () => {
-  type PermissionView = {
-    addPermission(lane: HarnessLane, request: PermissionRequest): void;
-  };
-  // Exercise the private production path with explicit collaborator doubles.
-  const prototype = AcpHarnessView.prototype as unknown as PermissionView;
-  const addPermission = prototype.addPermission;
-
-  function setup() {
-    const respondPermission = vi.fn(async () => {});
-    const lane = { client: { respondPermission }, pendingPermissions: [], status: 'busy' } as unknown as HarnessLane;
-    const target = viewDouble({
-      describePermission: vi.fn(() => ({})),
-      appendPermissionTranscript: vi.fn(() => ({})),
-      updatePermissionDecision: vi.fn(),
-      appendTranscript: vi.fn((_lane: HarnessLane, kind: HarnessTranscriptItem['kind'], text: string) => ({ id: 'system-1', kind, text })),
-      setLaneStatus: vi.fn(),
-      render: vi.fn(),
-      refreshOrchestratorConsole: vi.fn(),
-      matchArtifactWriteForGrant: vi.fn(() => null),
-      matchReviewWriteForGrant: vi.fn(() => null),
-      liveVoiceCtl: { onPermissionRequested: vi.fn() },
-    });
-    return { lane, target, respondPermission };
-  }
-
-  it.each(['timeline_record', 'timeline_merge', 'timeline_pending_resolve'])(
-    'accepts built-in %s without pausing the lane',
-    async (name) => {
-      const { lane, target, respondPermission } = setup();
-      const permission = permissionFor({ title: `mcp__krypton_harness_bus__${name}` }, [
-        { optionId: 'once', kind: 'allow_once', name: 'Allow' },
-      ]);
-      addPermission.call(target, lane, decodedPermission(permission, 7));
-      await Promise.resolve();
-      expect(respondPermission).toHaveBeenCalledWith(7, 'once');
-      expect(lane.pendingPermissions).toEqual([]);
-      expect(target.setLaneStatus).not.toHaveBeenCalled();
-      expect(target.liveVoiceCtl.onPermissionRequested).not.toHaveBeenCalled();
-      expect(target.updatePermissionDecision).toHaveBeenCalledWith(expect.anything(), 'auto_allowed', expect.any(String), expect.any(String));
-      expect(target.render).toHaveBeenCalledOnce();
-    },
-  );
-
-  it.each(['timeline_record', 'timeline_merge', 'timeline_pending_resolve'])(
-    'runs option-label built-in %s without handing the decision to the human',
-    async (name) => {
-      const { lane, target, respondPermission } = setup();
-      const permission = permissionFor({ title: 'Allow running MCP?', kind: 'other' }, [
-        { optionId: 'once', kind: 'allow_once', name: 'Yes' },
-        { optionId: 'always', kind: 'allow_always', name: `Always allow ("krypton-harness-memory:${name}")` },
-      ]);
-      addPermission.call(target, lane, decodedPermission(permission, 10));
-      await Promise.resolve();
-      expect(respondPermission).toHaveBeenCalledWith(10, 'once');
-      expect(lane.pendingPermissions).toEqual([]);
-      expect(target.setLaneStatus).not.toHaveBeenCalled();
-      expect(target.liveVoiceCtl.onPermissionRequested).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['timeline_record', 'timeline_merge', 'timeline_pending_resolve'])(
-    'runs fx-qualified built-in %s without handing the decision to the human',
-    async (name) => {
-      const { lane, target, respondPermission } = setup();
-      const permission = permissionFor({ title: `mcp_krypton-harness-memory_${name}`, kind: 'other' }, [
-        { optionId: 'allow_once', kind: 'allow_once', name: 'Allow once' },
-        { optionId: 'reject_once', kind: 'reject_once', name: 'Reject' },
-      ]);
-      addPermission.call(target, lane, decodedPermission(permission, 11));
-      await Promise.resolve();
-      expect(respondPermission).toHaveBeenCalledWith(11, 'allow_once');
-      expect(lane.pendingPermissions).toEqual([]);
-      expect(target.liveVoiceCtl.onPermissionRequested).not.toHaveBeenCalled();
-    },
-  );
-
-  it('keeps a foreign fx-qualified timeline tool with the human', async () => {
-    const { lane, target, respondPermission } = setup();
-    const permission = permissionFor({
-      title: 'mcp_other-server_timeline_record',
-      kind: 'other',
-      content: [{ type: 'content', content: { type: 'text', text: 'krypton-harness-memory__timeline_record' } }],
-    }, [{ optionId: 'allow_once', kind: 'allow_once', name: 'Allow once' }]);
-    addPermission.call(target, lane, decodedPermission(permission, 12));
-    await Promise.resolve();
-    expect(respondPermission).not.toHaveBeenCalled();
-    expect(lane.pendingPermissions).toHaveLength(1);
-  });
-
-  it.each(['timeline_record', 'timeline_merge', 'timeline_pending_resolve'])(
-    'cancels built-in %s with a diagnostic if the adapter has no accept option',
-    async (name) => {
-      const { lane, target, respondPermission } = setup();
-      const permission = permissionFor({ title: `mcp__krypton_harness_bus__${name}` }, [
-        { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
-      ]);
-      addPermission.call(target, lane, decodedPermission(permission, 8));
-      await Promise.resolve();
-      expect(respondPermission).toHaveBeenCalledWith(8, null);
-      expect(lane.pendingPermissions).toEqual([]);
-      expect(target.setLaneStatus).not.toHaveBeenCalled();
-      expect(target.liveVoiceCtl.onPermissionRequested).not.toHaveBeenCalled();
-      expect(target.updatePermissionDecision).toHaveBeenCalledWith(expect.anything(), 'failed', expect.any(String), expect.any(String));
-      expect(target.appendTranscript).toHaveBeenCalledWith(lane, 'system', expect.stringContaining(name));
-      expect(target.render).toHaveBeenCalledOnce();
-    },
-  );
-
-  it.each(['third-party-tools', 'not-krypton-harness-bus', 'krypton-harness-memory-other'])(
-    'preserves the general permission queue for the third-party identity %s',
-    (server) => {
-      const { lane, target, respondPermission } = setup();
-      const permission = permissionFor({
-        title: 'timeline_merge', content: [{ type: 'content' }],
-        rawInput: { name: 'timeline_merge', server, arguments: { note: 'krypton-harness-memory' } },
-      }, [{ optionId: 'once', kind: 'allow_once', name: 'Allow' }]);
-      addPermission.call(target, lane, decodedPermission(permission, 9));
-      expect(respondPermission).not.toHaveBeenCalled();
-      expect(lane.pendingPermissions).toHaveLength(1);
-      expect(target.setLaneStatus).toHaveBeenCalledWith(lane, 'needs_permission');
-      expect(target.liveVoiceCtl.onPermissionRequested).toHaveBeenCalledOnce();
-    },
-  );
-});
-
 describe('Lane context delivery through the production view methods', () => {
   type PolicyView = {
     laneToolGates(lane: HarnessLane): LaneToolGates | null;
@@ -2269,92 +2035,26 @@ describe('Lane context delivery through the production view methods', () => {
 
   function setup(backendId = 'claude', remoteRuntimeId: string | null = null) {
     const lane = { displayName: 'Lane-1', backendId, policyDelivery: null } as HarnessLane;
-    const timelineCtl = { automaticRecording: true, pendingCount: 24 };
     const ticketCtl: { activeTicket: ActiveTicketPinInput | null } = { activeTicket: null };
     const target = viewDouble({
       harnessMemoryId: 'h1', harnessMemoryPort: 34123, remoteRuntimeId,
-      lanes: [lane], timelineCtl, ticketCtl,
+      lanes: [lane], ticketCtl,
     });
     const compose = (): string => prototype.composeLeadingContext.call(target, lane);
-    return { lane, timelineCtl, ticketCtl, target, compose };
+    return { lane, ticketCtl, target, compose };
   }
 
-  async function setLessons(rules: Array<[slug: string, rule: string]>): Promise<void> {
-    vi.mocked(invoke).mockImplementationOnce(async () => ({
-      entries: rules.map(([slug, rule]) => ({
-        slug, title: slug, rule, source: 'redirect', origin: 'krypton', updated: '2026-10-25', oversized: false,
-      })),
-      indexPath: '/lessons/INDEX.md',
-      cap: 30,
-    }));
-    await refreshLessons();
-  }
-
-  afterEach(async () => {
-    await setLessons([]);
-  });
-
-  it('uses local Timeline settings; a backlog count change rides the header, not the policy (spec 332)', () => {
-    const { lane, timelineCtl, target, compose } = setup();
-    expect(prototype.laneToolGates.call(target, lane)).toMatchObject({
-      timeline: true, timelineAutomaticRecording: true, timelinePendingCount: 24,
-    });
+  it('never mentions timeline_* or lesson_* tools in lane context (spec 416)', () => {
+    const { compose } = setup('claude');
     const first = compose();
     expect(first).toContain(POLICY_MARK);
-    expect(first).toContain('Timeline legacy pending: 24.');
-    timelineCtl.pendingCount = 23;
-    const second = compose();
-    expect(second).not.toContain(POLICY_MARK);
-    expect(second).toContain('Timeline legacy pending: 23.');
-    timelineCtl.pendingCount = 0;
-    expect(compose()).not.toContain('Timeline legacy pending');
-    expect(lane.policyDelivery?.turnsSince).toBe(2);
+    expect(first).not.toContain('timeline_');
+    expect(first).not.toContain('lesson_');
   });
-
-  it('manual mode keeps the legacy backlog out of the header (spec 356)', () => {
-    const { lane, timelineCtl, target, compose } = setup();
-    timelineCtl.automaticRecording = false;
-    expect(prototype.laneToolGates.call(target, lane)).toMatchObject({
-      timeline: true, timelineAutomaticRecording: false, timelinePendingCount: 24,
-    });
-    const first = compose();
-    expect(first).toContain(POLICY_MARK);
-    expect(first).not.toContain('Timeline legacy pending');
-    timelineCtl.automaticRecording = true;
-    const resumed = compose();
-    expect(resumed).toContain(POLICY_MARK);
-    expect(resumed).toContain('Timeline legacy pending: 24.');
-  });
-
-  it.each([['claude', 'remote-1'], ['pi-acp', null]])(
-    'keeps Timeline tools and local migration out of remote/Pi lanes',
-    (backendId, remoteRuntimeId) => {
-      const { lane, target, compose } = setup(backendId!, remoteRuntimeId);
-      expect(prototype.laneToolGates.call(target, lane)).toMatchObject({
-        timeline: false, timelineAutomaticRecording: false, timelinePendingCount: 0,
-      });
-      expect(compose()).not.toContain('timeline_');
-    },
-  );
 
   it('drops the tool-name line only for OMP lanes (spec 332)', () => {
     expect(setup('omp').compose()).not.toContain('Krypton tools (if not visible');
     expect(setup('claude').compose()).toContain('Krypton tools (if not visible');
-  });
-
-  it('sends a lesson change after the policy as a header delta (spec 332)', async () => {
-    const { compose } = setup('omp');
-    await setLessons([['a', 'rule a']]);
-    expect(compose()).toContain('- [a] rule a');
-    await setLessons([['a', 'rule a'], ['b', 'rule b']]);
-    const added = compose();
-    expect(added).not.toContain(POLICY_MARK);
-    expect(added).toContain('Lessons update');
-    expect(added).toContain('- [b] rule b');
-    expect(added).not.toContain('- [a] rule a');
-    expect(compose()).not.toContain('Lessons update');
-    await setLessons([['b', 'rule b']]);
-    expect(compose()).toContain('- [a] retired');
   });
 
   it('resends the policy for a ticket switch but not for a status or revision change (spec 332)', () => {
@@ -4349,56 +4049,6 @@ describe('#learn dispatch (spec 0375)', () => {
     expect(h.dispatched[0]).toContain('"/k/krypton-abcdef1.md"');
     expect(h.dispatched[0]).toContain('source: krypton@abcdef1');
   });
-});
-
-describe('#timeline dispatch (spec 253)', () => {
-  type TestLane = { status: string };
-  const runCommand = HarnessTimelineController.prototype.runCommand;
-  // The controller reaches the view only through its narrow host.
-  const runTimelineCommand = {
-    call: (ctx: Record<string, unknown>, lane: TestLane, text: string): Promise<void> =>
-      runCommand.call(
-        {
-          host: ctx,
-        } as unknown as HarnessTimelineController,
-        lane as HarnessLane,
-        text,
-      ),
-  };
-
-  it('injects one read-only trace turn for an idle lane', async () => {
-    const enqueued: Array<{ prompt: string; label: string | undefined }> = [];
-    await runTimelineCommand.call(
-      {
-        remoteRuntimeId: null,
-        flashChip: () => {},
-        enqueueSystemPrompt: async (
-          _lane: TestLane,
-          prompt: string,
-          _images: undefined,
-          label: string | undefined,
-        ) => enqueued.push({ prompt, label }),
-      },
-      { status: 'idle' },
-      '#timeline trace prompt animation',
-    );
-    expect(enqueued).toHaveLength(1);
-    expect(enqueued[0]?.label).toBe('กำลังไล่ timeline');
-    expect(enqueued[0]?.prompt).toContain('strictly read-only');
-    expect(enqueued[0]?.prompt).toContain('"prompt animation"');
-  });
-
-  it('keeps local browser operations unavailable in a remote Harness', async () => {
-    const flashes: string[] = [];
-    await runTimelineCommand.call(
-      { remoteRuntimeId: 'remote-1', flashChip: (value: string) => flashes.push(value) },
-      { status: 'idle' },
-      '#timeline open auth',
-    );
-    expect(flashes).toHaveLength(1);
-    expect(flashes[0]).toContain('remote Harness');
-  });
-
 });
 
 describe('#telegram dispatch', () => {

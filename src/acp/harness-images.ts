@@ -113,6 +113,7 @@ export function createBytesImage(
   ordinal: number,
   path: string | null,
 ): HarnessImage {
+  const data = src.data.replace(/\s+/g, '');
   const image: HarnessImage = {
     imageId: makeId(),
     itemId,
@@ -121,8 +122,10 @@ export function createBytesImage(
     discovery: 'explicit',
     state: 'rejected',
     mimeType: null,
-    bytes: Math.floor((src.data.length * 3) / 4),
+    bytes: Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0),
     objectUrl: null,
+    blob: null,
+    contentId: null,
     label: imageLabel(path ?? src.uri ?? null, ordinal),
     source,
     key: bytesImageKey(src.mimeType, src.data),
@@ -132,7 +135,7 @@ export function createBytesImage(
     image.rejectReason = 'too large';
     return image;
   }
-  const bytes = decodeBase64(src.data);
+  const bytes = decodeBase64(data);
   if (!bytes) {
     image.rejectReason = 'decode';
     return image;
@@ -144,7 +147,9 @@ export function createBytesImage(
     return image;
   }
   image.mimeType = mime;
-  image.objectUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  image.blob = new Blob([bytes], { type: mime });
+  image.objectUrl = URL.createObjectURL(image.blob);
+  image.contentId = crypto.randomUUID();
   image.state = 'live';
   return image;
 }
@@ -165,6 +170,8 @@ export function createPathImage(
     mimeType: null,
     bytes: 0,
     objectUrl: null,
+    blob: null,
+    contentId: null,
     label: imageLabel(path, 0),
     source,
     key: `p:${path}`,
@@ -195,8 +202,10 @@ export function makePathImageLive(
   bytes: Uint8Array<ArrayBuffer>,
   mimeType: HarnessImageMime,
 ): void {
-  if (image.objectUrl) URL.revokeObjectURL(image.objectUrl);
-  image.objectUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+  revoke(image);
+  image.blob = new Blob([bytes], { type: mimeType });
+  image.objectUrl = URL.createObjectURL(image.blob);
+  image.contentId = crypto.randomUUID();
   image.mimeType = mimeType;
   image.bytes = bytes.length;
   image.state = 'live';
@@ -239,7 +248,10 @@ export function disposeImages(state: LaneImageState, images: readonly HarnessIma
 }
 
 export function disposeAllImages(state: LaneImageState): void {
-  for (const image of state.live) revoke(image);
+  for (const image of state.live) {
+    revoke(image);
+    image.state = 'released';
+  }
   state.live = [];
   state.bytes = 0;
   state.turnPaths.clear();
@@ -248,6 +260,8 @@ export function disposeAllImages(state: LaneImageState): void {
 function revoke(image: HarnessImage): void {
   if (image.objectUrl) URL.revokeObjectURL(image.objectUrl);
   image.objectUrl = null;
+  image.blob = null;
+  image.contentId = null;
 }
 
 // ─── Path discovery ───────────────────────────────────────────────────────

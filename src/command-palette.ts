@@ -851,14 +851,6 @@ export class CommandScope implements SearchScope {
       icon: 'book-open',
       execute: () => c.openDocs(),
     });
-    // spec 298: same as the harness `#lessons` command.
-    this.register({
-      id: 'lessons.open',
-      label: 'Open Lessons',
-      category: 'ACP',
-      icon: 'lightbulb',
-      execute: () => c.openLessons(),
-    });
     this.register({
       id: 'analyses.open',
       label: 'Open Issue Analysis Viewer',

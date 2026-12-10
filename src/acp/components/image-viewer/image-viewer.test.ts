@@ -14,6 +14,8 @@ const image = (over: Partial<HarnessImage> & { imageId: string }): HarnessImage 
   mimeType: 'image/png',
   bytes: 2048,
   objectUrl: `blob:${over.imageId}`,
+  blob: new Blob([new Uint8Array(2048)], { type: 'image/png' }),
+  contentId: `content-${over.imageId}`,
   label: `${over.imageId}.png`,
   source: 'agent',
   key: `k-${over.imageId}`,

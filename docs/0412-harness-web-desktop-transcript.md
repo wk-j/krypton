@@ -5,6 +5,7 @@
 > Milestone: M-harness-web — Harness Web
 > Extends: spec 410, spec 411 · Amends: ADR-0033 (by ADR-0034)
 > Extended by [spec 414](./0414-harness-web-console-style.md): the page shell left the loopback kit too. The page itself is now the `.acp-harness` root, the scroll host is its `.acp-harness__lane-body`, and the rows mount into a `display: contents` box inside it.
+> Extended by [spec 417](./0417-harness-web-transcript-images.md): path-free image descriptors and authenticated retained-raster chunks; local markdown path resolution remains disabled.
 
 ## Problem
 
@@ -120,7 +121,7 @@ export function sanitizeMarkdownTree(root: ParentNode): void;
 - `href` goes through the existing `sanitizeHref`, and `src` through `sanitizeSrc`.
 - **Callers:** `paintSealed`, `rerenderAssistantMarkdownWithMarked` and `peekThoughtMarkdownHtml`. The cached `item.markdownHtml` is therefore always sanitised output, so the "already sanitised" comment becomes true.
 - **Rendering:** unchanged for normal markdown. SVG and mermaid fences still render through `decorateSvgFences` as `<img data:>`, because they are built from `text` after sanitising.
-- **Figure cards on the web:** `DesktopTranscript` answers the card's own controls as the desktop does (specs 283, 294): the preview opens the shared image viewer (`HarnessImageViewer`, figures only, mounted on `document.body`), Source / Preview flips `showSource` and updates the row, Copy writes the fence source and reports through the page notice. While the viewer is open its keys (`=`/`-` zoom, `0` fit, `1` 100%, `hjkl` pan, `s` source, `Esc` close) are one modal binding on the page keymap, so the page's own keys pause.
+- **Figure cards on the web:** `DesktopTranscript` answers the card's own controls as the desktop does (specs 283, 294): the preview opens the shared image viewer (`HarnessImageViewer`, mounted on `document.body`; also used for raster images since spec 417), Source / Preview flips `showSource` and updates the row, Copy writes the fence source and reports through the page notice. While the viewer is open its keys (`=`/`-` zoom, `0` fit, `1` 100%, `hjkl` pan, `s` source, `Esc` close) are one modal binding on the page keymap, so the page's own keys pause.
 - **Phase 0 stands alone:** it is a desktop security fix and can land before the rest of this spec.
 
 ### Data Structures
@@ -160,7 +161,7 @@ export const ITEMS_BYTE_BUDGET = 2 * 1024 * 1024; // whole reply; oldest dropped
 | `lane.items` | `{ lane, limit? = 120 }` (1–300) | `LaneItemsReply` | harness (by lane) |
 | `app.theme` | `{}` | `{ theme: ResolvedTheme, font: FontConfig }` (the same payload as `/harness-gallery/theme.json`) | bridge |
 
-Both are read-only. Neither carries file contents, images or HTML.
+Both are read-only. Neither carries file contents, image bytes or HTML. Since spec 417, `lane.items` includes path-free `imagePreviews`; bytes are fetched separately through bounded `lane.image` reads.
 
 ### Data Flow
 
@@ -235,8 +236,8 @@ No new keys. `e` (expand all activity) is removed: tool rows draw their output i
 - **Lane restarted or closed while open:** `lane.items` returns `not_found`. The pane shows "Lane is gone" and keeps the roster (as spec 411).
 - **Item removed on the desktop** (a steer that missed and was re-queued): `mergeTail` disposes rows whose id is inside the tail window but missing from the reply.
 - **Very large tool output:** clipped by `ITEM_TEXT_LIMIT` and `TOOL_DETAIL_TEXT_LIMIT`. Over the byte budget, the oldest items are dropped and `truncated` is set. The pane shows "Older history is in Krypton".
-- **Assistant markdown with raw HTML:** streaming-markdown writes it as text nodes. Every sealed or cold path goes through `markdownToSafeHtml` (Phase 0). SVG and mermaid fences become inert `<img src="data:…">`. CSP (`script-src 'self'`, `img-src 'self' data:`, `object-src`, `base-uri` and `form-action` all `'none'`) is the second layer on the web origin (ADR-0034).
-- **A markdown image with an `https:` URL:** sanitiser keeps it, and the web CSP `img-src 'self' data:` blocks the load, so there are no tracking pixels. The desktop behaviour is unchanged.
+- **Assistant markdown with raw HTML:** streaming-markdown writes it as text nodes. Every sealed or cold path goes through `markdownToSafeHtml` (Phase 0). SVG and mermaid fences become inert `<img src="data:…">`. CSP (`script-src 'self'`, `img-src 'self' data: blob:`, `object-src`, `base-uri` and `form-action` all `'none'`) is the second layer on the web origin (ADR-0034, amended for browser-owned raster Blob URLs by spec 417).
+- **A markdown image with an `https:` URL:** sanitiser keeps it, and the web CSP `img-src 'self' data: blob:` blocks the load, so there are no tracking pixels. The desktop behaviour is unchanged.
 - **Local image references in markdown:** `resolveLocalImages: false`, so they render as their alt-text fallback. `convertFileSrc` is never called.
 - **Theme changed on the desktop while the page is open:** re-applied on the next `ready` or visibility change. There is no push (`theme-changed` is not on the control stream).
 - **Older Krypton** without `lane.items` (the web bundle is newer than the app): the page reports `unsupported operation` with the hint "Update Krypton". There is no fallback renderer. Keeping two renderers is what this spec removes.
@@ -250,7 +251,7 @@ None. Resolved while writing:
 ## Out of Scope
 
 - GenUI panels, the Execution Inspector, annotations and hint mode on the web.
-- Images in the transcript (`resolveLocalImages` stays false; no image bytes on the wire).
+- Transcript raster images were outside this spec's original scope; [spec 417](./0417-harness-web-transcript-images.md) adds retained-image previews without enabling local markdown image resolution.
 - Answering questions (`question` rows) from the web. Spec 413 adds this with a separate prompt; the rows stay display-only.
 - **Other desktop surfaces that assign `md.parse()` to `innerHTML`** follow the same unsanitised pattern under `"csp": null`: `agent-view.ts`, `inline-ai.ts`, `file-manager-ai.ts`, `markdown-view-ai.ts`, `markdown-view.ts` and `review-board/render.ts`. `markdownToSafeHtml` is the fix for them too, but that is a separate change.
 - Lane chrome (header, footer, rail) from the desktop. The web keeps its own roster and status line.

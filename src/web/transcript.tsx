@@ -148,6 +148,7 @@ export function Transcript({ lane, projectDir, controller }: TranscriptProps): J
   // pushed with setProjectDir above.
   const mount = (host: HTMLDivElement): (() => void) => {
     const view = new DesktopTranscript(host, {
+      lane,
       projectDir,
       onFollowUp: (pick) => controller.followUp?.(pick),
       onNotice: (text, tone) => controller.notify?.(text, tone),

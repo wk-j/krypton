@@ -74,11 +74,10 @@ describe('parsePushCommand', () => {
     });
   });
 
-  it('accepts timeline and a confirmed event id', () => {
-    expect(parsePushCommand('#push timeline tl-20260920T100000Z-abcd1234')).toEqual({
-      ok: true,
-      args: { kind: 'timeline', slug: 'tl-20260920T100000Z-abcd1234', force: false },
-    });
+  it('rejects the retired timeline kind (spec 416)', () => {
+    const result = parsePushCommand('#push timeline tl-20260920T100000Z-abcd1234');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('unknown kind "timeline"');
   });
 
   it('rejects an unknown kind rather than silently pushing everything', () => {
@@ -122,13 +121,8 @@ describe('xenonProjectUrl', () => {
     autoPush: [],
   };
 
-  it('opens the project timeline and safely encodes an optional topic', () => {
-    expect(xenonProjectUrl(status, '')).toBe(
-      'https://xenon.example.com/p/wk-j%2Fkrypton/timeline',
-    );
-    expect(xenonProjectUrl(status, 'Release / cutover')).toBe(
-      'https://xenon.example.com/p/wk-j%2Fkrypton/timeline?topic=Release%20%2F%20cutover',
-    );
+  it('opens the project page and safely encodes the project slug', () => {
+    expect(xenonProjectUrl(status)).toBe('https://xenon.example.com/p/wk-j%2Fkrypton');
   });
 });
 

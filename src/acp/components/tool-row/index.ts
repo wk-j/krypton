@@ -46,7 +46,6 @@ import { classes, el, setAttr, setChildren } from '../../../ui/dom';
 import { disposeList, reconcile, syncOrder } from '../../../ui/list';
 import { Chip } from '../chip';
 import { DiffBlock, pairedDiffRows, unifiedDiffRows, type DiffBlockProps } from '../diff-block';
-import { imageStripSignature } from '../image-strip';
 import { Meter } from '../meter';
 import { Spinner } from '../spinner';
 import { SubagentCard } from '../subagent-card';
@@ -199,12 +198,11 @@ export class ToolRow extends TranscriptRow {
   /**
    * The base tuple is replaced, not extended: a tool row's label is the
    * constant `tool`, its `item.status` is the uncollapsed twin of dep 1, and
-   * its `streaming` flag is the lane's, not the tool's. The image-strip
-   * signature stays — a tool row DOES carry images (`collectToolImages`,
-   * `acp-harness-view.ts:14198`).
+   * its `streaming` flag is the lane's, not the tool's. Images synchronize
+   * independently in the base update.
    */
   protected readDeps(next: RowProps): readonly unknown[] {
-    return [imageStripSignature(next.item), next.streaming, ...this.bodyDeps(next)];
+    return [next.streaming, ...this.bodyDeps(next)];
   }
 
   /** Spec 302 §3.4, including spec 370's `jobs`. */

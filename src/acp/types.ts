@@ -351,81 +351,6 @@ export interface InterLaneEnvelope {
   replyConsumer?: 'harness';
 }
 
-// Artifact inline feedback (spec 149). The browser POSTs a batch of comments
-// captured on a served HTML artifact; the harness routes them to the authoring
-// lane as a system turn. These types mirror the JSON the scaffold sends.
-export interface DomAnchor {
-  /** location.pathname at pin time (single-page artifacts: usually "/"). */
-  pathname: string;
-  /** best-effort unique selector built on click (parentElement + nth-of-type). */
-  cssSelector: string;
-  /** ancestor tag names, outermost→innermost — a fallback if the selector drifts. */
-  tagChain: string[];
-  /** ARIA name / visible label fallback. */
-  accessibleName?: string;
-  /** ARIA role, if any. */
-  role?: string;
-  /** element snapshot at pin time (capped), for drift recovery. */
-  outerHTML: string;
-}
-
-export interface ArtifactComment {
-  /** stable client id, for server-side + frontend de-dupe. */
-  id: string;
-  /** 1-based, stable per artifact ("pin #3"). */
-  pinNumber: number;
-  /** the user's comment text. */
-  body: string;
-  /** selected text inside the element, if any. */
-  quote?: string;
-  anchor: DomAnchor;
-  createdAt: number;
-}
-
-export interface ArtifactFeedbackEnvelope {
-  kind: 'artifact_feedback';
-  /** idempotency key — a retried POST with the same id is dropped. */
-  batchId: string;
-  artifactId: string;
-  artifactTitle: string;
-  /** owning lane label from the registry; the frontend resolves → live lane. */
-  laneLabel: string;
-  comments: ArtifactComment[];
-  sentAt: number;
-}
-
-// Docs browser inline feedback (spec 172). The browser POSTs comments captured
-// on a rendered `/doc` page; the harness routes them to its ACTIVE lane as a
-// system turn. Unlike artifact feedback (spec 149), a doc has no owning lane and
-// no token — it is a repo file addressed by harness + path. The page is comrak
-// HTML, not the source markdown, so the anchor is the QUOTED TEXT + enclosing
-// heading trail (a cssSelector into the rendered DOM is meaningless to a lane
-// editing the `.md`); the lane locates the passage in source by that quote.
-export interface DocComment {
-  /** stable client id, for frontend de-dupe. */
-  id: string;
-  /** 1-based, stable per page ("pin #3"). */
-  pinNumber: number;
-  /** the user's comment text. */
-  body: string;
-  /** rendered text the user selected / the element's text — the lane greps for it. */
-  quote?: string;
-  /** nearest enclosing heading trail, outermost→innermost ("Decisions" › "Path validation"). */
-  headingPath: string[];
-  createdAt: number;
-}
-
-export interface DocFeedbackEnvelope {
-  kind: 'doc_feedback';
-  /** idempotency key — a retried POST with the same id is dropped. */
-  batchId: string;
-  harnessId: string;
-  /** repo-relative `.md` path under the harness <cwd>. */
-  docPath: string;
-  comments: DocComment[];
-  sentAt: number;
-}
-
 export interface DocArtifactRequestEnvelope {
   kind: 'doc_artifact_request';
   /** idempotency key — a retried POST with the same id is dropped. */
@@ -476,8 +401,8 @@ export interface TranscriptAnnotationEnvelope {
 // ─── Diff review comments (spec 158) ───
 // Human→lane inline review on the working diff. A comment carries a precise
 // file:line anchor (intrinsic to the diff, no synthesized selector) plus the
-// quoted code and the human's note. Sibling to artifact feedback (spec 149):
-// same drain-on-idle delivery, different surface.
+// quoted code and the human's note. Sibling to docs artifact requests (spec
+// 174): same drain-on-idle delivery, different surface.
 
 export interface DiffReviewComment {
   /** stable client id, for de-dupe within a batch. */

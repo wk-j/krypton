@@ -103,6 +103,15 @@ side-effect, but it does not introduce a second artifact storage path: the final
 HTML still flows through the existing lane-authored artifact registry, write
 grant, transcript card, and feedback-token machinery.
 
+## Amendment (spec 418) — the feedback write channel is removed
+
+Spec 418 removes the spec 172 comment picker and its `POST /doc-feedback`
+route. The `/doc` reader keeps `GET /doc-state` (live reload) and
+`POST /doc-artifact` (spec 174), so the surface still has one tokenless write
+action. The turn-injection consequence above now applies to `/doc-artifact`
+alone: it queues a fixed artifact-generation task for the active lane, with the
+browser supplying only a title.
+
 ## Considered Options
 
 - **Token-per-file** (like artifacts). Rejected: the token would change on every

@@ -17,7 +17,6 @@ export const XENON_KINDS = [
   'doc',
   'attention',
   'daily',
-  'timeline',
   'handoff',
 ] as const;
 
@@ -100,12 +99,9 @@ export interface XenonStatus {
   autoPush: string[];
 }
 
-export function xenonProjectUrl(status: XenonStatus, timelineTopic?: string): string {
+export function xenonProjectUrl(status: XenonStatus): string {
   const project = encodeURIComponent(status.project);
-  if (timelineTopic === undefined) return `${status.baseUrl}/p/${project}`;
-  const topic = timelineTopic.trim();
-  const query = topic ? `?topic=${encodeURIComponent(topic)}` : '';
-  return `${status.baseUrl}/p/${project}/timeline${query}`;
+  return `${status.baseUrl}/p/${project}`;
 }
 
 /**

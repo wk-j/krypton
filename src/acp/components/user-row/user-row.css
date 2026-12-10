@@ -1,0 +1,45 @@
+/* Spec 415 — compact path-free attachment chips on `UserRow`.
+   Shows sent images (when `ImageStrip` is absent, e.g. Harness Web per ADR-0034)
+   and sent non-image files (on both desktop and web) as small wells on the row. */
+
+@layer krypton.component {
+  .acp-harness__user-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .acp-harness__user-attachment {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: min(300px, 100%);
+    padding: 2px 7px 2px 4px;
+    border: 1px solid var(--mat-key-edge);
+    border-radius: var(--krypton-border-radius, 8px);
+    background: var(--mat-well);
+    box-shadow: var(--mat-well-shadow);
+    color: var(--krypton-ink-2, rgba(var(--krypton-fg-rgb, 216, 232, 216), 0.78));
+    font-size: 0.78em;
+  }
+
+  .acp-harness__user-attachment-kind {
+    flex: 0 0 auto;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--mat-plate-lo);
+    color: var(--mat-lit);
+    font-size: 0.82em;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .acp-harness__user-attachment-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

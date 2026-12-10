@@ -232,7 +232,7 @@ pub struct HookServer {
     next_review_seq: AtomicU64,
     /// Spec 149: per-artifact feedback tokens, keyed by the unguessable token
     /// baked into the served artifact URL. The token is the sole capability for
-    /// `GET /artifact/<token>` + `POST /artifact/feedback/<token>`. `revoked`
+    /// `GET /artifact/<token>` + `GET /artifact/state/<token>`. `revoked`
     /// is set (not removed) on lane close/`#new` so a later request reports
     /// `410 revoked` rather than an ambiguous `404`.
     feedback_tokens: std::sync::Mutex<HashMap<String, FeedbackToken>>,
@@ -262,12 +262,11 @@ pub struct HookServer {
 
 /// Spec 149: registry record for an artifact feedback token. Maps the
 /// browser-held capability back to the owning harness/lane/artifact so the
-/// HTTP handlers can resolve the file + route the bus round-trip.
+/// HTTP handlers can resolve the file and a lane reset can revoke its tokens.
 #[derive(Debug, Clone)]
 struct FeedbackToken {
     harness_id: String,
-    /// Owning lane label at issue time. The frontend resolves label → live lane;
-    /// kept here so the emitted event carries it (not a dynamic display lookup).
+    /// Owning lane label at issue time; `revoke_feedback_tokens_for_lane` keys on it.
     lane_label: String,
     artifact_id: String,
     /// Forward-only: a revoked token never un-revokes (lane close/`#new`).
@@ -285,10 +284,7 @@ enum FeedbackLookup {
 
 /// The data the artifact HTTP handlers need once a token resolves.
 struct FeedbackServeInfo {
-    harness_id: String,
-    lane_label: String,
     artifact_id: String,
-    title: String,
     path: PathBuf,
     /// The harness scratch root, for re-running `validate_artifact_file`.
     root: PathBuf,
@@ -550,15 +546,6 @@ impl HookServer {
             let _ = std::fs::create_dir_all(&dir);
         }
         Some(dir)
-    }
-
-    /// spec 298: the global lesson store. Tests reuse the memory-dir override so
-    /// they never touch `~/.config/krypton/lessons`.
-    fn lessons_dir(&self) -> Option<PathBuf> {
-        match &self.memory_dir_override {
-            Some(dir) => Some(dir.join("lessons")),
-            None => crate::lessons::default_dir(),
-        }
     }
 
     fn persistence_path(&self, project_dir: &str) -> Option<PathBuf> {
@@ -973,8 +960,8 @@ impl HookServer {
     /// disk** (spec 173): every `*/<lane>/<id>.html` under the project's
     /// `.krypton/artifacts/` is rebuilt into an entry — regardless of which
     /// `harnessId` subdir it physically lives under — and **re-homed under this
-    /// live harness** so its feedback token routes to a currently-live lane
-    /// exactly like a same-session artifact. The on-disk files are the source of
+    /// live harness** so its feedback token resolves under a currently-live
+    /// harness exactly like a same-session artifact. The on-disk files are the source of
     /// truth (append-only history); this rebuilds the gallery + feedback registry
     /// that an app restart would otherwise leave empty.
     fn init_harness_artifacts(&self, harness_id: &str, project_dir: Option<String>) {
@@ -1791,8 +1778,8 @@ impl HookServer {
     /// selected harness's project, newest day first.
     ///
     /// Deliberately thin — it is an index only. Rows link into `/doc`, so a day
-    /// inherits that reader's markdown rendering, live reload, inline feedback,
-    /// and artifact export without this surface reimplementing any of it.
+    /// inherits that reader's markdown rendering, live reload and artifact
+    /// export without this surface reimplementing any of it.
     fn journal_index_page(&self, sel_harness: Option<&str>) -> Response {
         let dirs = self.docs_project_dirs();
         if dirs.is_empty() {
@@ -2034,9 +2021,9 @@ impl HookServer {
         let tail = format!(".krypton/artifacts/{harness_id}/{lane_dir_name}/{artifact_id}.html");
         let path_str = path.to_string_lossy().to_string();
 
-        // spec 149 — bake the feedback channel into the scaffold at issue time:
+        // spec 149 — bake the artifact channel into the scaffold at issue time:
         // an unguessable per-artifact token (the sole capability for the served
-        // URL + feedback endpoint) and the loopback base URL the page POSTs to.
+        // URL + its state poll) and the loopback base URL the page polls.
         // The server is already listening when a lane can call artifact_new, so
         // the port is known here.
         let feedback_token = feedback_token();
@@ -2220,7 +2207,7 @@ impl HookServer {
     }
 
     /// Spec 149: forward-only revoke of every feedback token issued to a lane
-    /// (lane close / `#new`). Subsequent `GET`/`state`/`feedback` for those
+    /// (lane close / `#new`). Subsequent `GET`/`state` requests for those
     /// tokens report `410 revoked`. `#restart` does NOT call this — the
     /// respawned session keeps the channel. Returns the number revoked.
     pub fn revoke_feedback_tokens_for_lane(&self, harness_id: &str, lane_label: &str) -> usize {
@@ -2242,7 +2229,7 @@ impl HookServer {
     /// Returns the lookup outcome; a token whose artifact entry has since been
     /// swept is reported as `Revoked` (the artifact is no longer live).
     fn lookup_feedback_token(&self, token: &str) -> FeedbackLookup {
-        let (harness_id, lane_label, artifact_id) = {
+        let (harness_id, artifact_id) = {
             let tokens = self
                 .feedback_tokens
                 .lock()
@@ -2250,11 +2237,7 @@ impl HookServer {
             match tokens.get(token) {
                 None => return FeedbackLookup::Unknown,
                 Some(t) if t.revoked => return FeedbackLookup::Revoked,
-                Some(t) => (
-                    t.harness_id.clone(),
-                    t.lane_label.clone(),
-                    t.artifact_id.clone(),
-                ),
+                Some(t) => (t.harness_id.clone(), t.artifact_id.clone()),
             }
         };
         let artifacts = self.artifacts.lock().unwrap_or_else(|e| e.into_inner());
@@ -2269,10 +2252,7 @@ impl HookServer {
             return FeedbackLookup::Revoked;
         };
         FeedbackLookup::Found(FeedbackServeInfo {
-            harness_id,
-            lane_label,
             artifact_id,
-            title: entry.title.clone(),
             path: entry.path.clone(),
             root,
             registered: entry.state == ArtifactState::RegisteredLive,
@@ -2770,16 +2750,6 @@ const ARTIFACT_SCAFFOLD: &str = include_str!("../resources/artifact-scaffold.htm
 /// Stable anchor the lane orients its first edit on (returned by `artifact_new`).
 const ARTIFACT_CONTENT_MARKER: &str = "main[data-artifact-content]";
 
-// ─── Artifact inline feedback (spec 149) ────────────────────────────────────
-/// Max comments accepted in a single feedback batch POST. Over → `413`.
-const FEEDBACK_COMMENTS_MAX: usize = 50;
-/// Max chars for a single comment `body`. Over → `413`.
-const FEEDBACK_BODY_MAX: usize = 4000;
-/// Max chars for a comment's selected-text `quote`. Over → `413`.
-const FEEDBACK_QUOTE_MAX: usize = 2000;
-/// Max chars for a comment anchor's `outerHTML` snapshot. Over → `413`.
-const FEEDBACK_OUTERHTML_MAX: usize = 8000;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArtifactState {
     Pending,
@@ -2910,12 +2880,6 @@ struct DocsQuery {
     harness: Option<String>,
 }
 
-/// Query for the project-local timeline page and JSON feed (spec 253).
-#[derive(Debug, Deserialize)]
-struct TimelineQuery {
-    harness: String,
-}
-
 /// `project` selects the visible tab; `harness` keeps old bookmarks working.
 #[derive(Debug, Default, Deserialize)]
 struct AnalysesQuery {
@@ -3038,14 +3002,11 @@ async fn handle_harness_memory_mcp(
             },
         })),
         "tools/list" => {
-            let mut tools = without_disabled_lesson_tools(
-                bus_tool_descriptors_for_project(
-                    state
-                        .hook_server
-                        .project_dir_for_harness(&harness_id)
-                        .is_some(),
-                ),
-                lessons_enabled(&state.config),
+            let mut tools = bus_tool_descriptors_for_project(
+                state
+                    .hook_server
+                    .project_dir_for_harness(&harness_id)
+                    .is_some(),
             );
             let capability = headers
                 .get("x-krypton-computer-capability")
@@ -3159,7 +3120,7 @@ async fn handle_inline_mcp(
 
 /// GET /artifact/:token — serve the registered artifact's HTML (spec 149).
 /// Replaces the old `file://` open: the OS browser loads this URL so the page
-/// is same-origin with the feedback endpoint. The token in the path is the sole
+/// is same-origin with its state poll. The token in the path is the sole
 /// capability. Re-runs the full spec-133 `validate_artifact_file` policy on
 /// every serve (symlink/hardlink/component/size checks) to bound the TOCTOU
 /// window, and serves with `no-store` so a refresh re-checks the registry and
@@ -3191,6 +3152,18 @@ async fn handle_artifact_get(
         Ok(bytes) => bytes,
         Err(_) => return StatusCode::GONE.into_response(),
     };
+    // Spec 418: an artifact minted before the inspect picker was removed still
+    // carries it on disk; serve it without (the file itself is never rewritten).
+    let body = match String::from_utf8(body) {
+        Ok(text) => {
+            let swapped = match strip_legacy_artifact_overlay(&text) {
+                std::borrow::Cow::Owned(swapped) => Some(swapped),
+                std::borrow::Cow::Borrowed(_) => None,
+            };
+            swapped.unwrap_or(text).into_bytes()
+        }
+        Err(err) => err.into_bytes(),
+    };
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -3199,6 +3172,47 @@ async fn handle_artifact_get(
         .header(header::CACHE_CONTROL, "no-store")
         .body(Body::from(body))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// Spec 418: the marker comment inside spec 149's inspect-picker `<script>`,
+/// which every artifact minted before spec 418 carries on disk.
+const LEGACY_OVERLAY_MARKER: &str = "spec 149 — artifact inline feedback overlay";
+/// Spec 418: the marker comment inside the scaffold's live-reload `<script>`.
+const ARTIFACT_RELOAD_MARKER: &str = "spec 418 — artifact live reload";
+
+/// Byte span of the `<script>…</script>` element whose body contains `marker`.
+/// `None` when the marker is absent or does not sit inside a script element.
+fn script_block_around(html: &str, marker: &str) -> Option<(usize, usize)> {
+    let at = html.find(marker)?;
+    let start = html[..at].rfind("<script")?;
+    if html[start..at].contains("</script>") {
+        return None;
+    }
+    let end = at + html[at..].find("</script>")? + "</script>".len();
+    Some((start, end))
+}
+
+/// The scaffold's reload-only `<script>` element, cut from `ARTIFACT_SCAFFOLD`
+/// so the legacy swap serves exactly what a new artifact carries.
+fn artifact_reload_script() -> &'static str {
+    script_block_around(ARTIFACT_SCAFFOLD, ARTIFACT_RELOAD_MARKER)
+        .map(|(start, end)| &ARTIFACT_SCAFFOLD[start..end])
+        .unwrap_or("")
+}
+
+/// Spec 418: swap spec 149's inspect-picker `<script>` for the scaffold's
+/// reload-only script. Borrowed (unchanged) when the page has no such block —
+/// a new artifact, or one whose lane rewrote the block and dropped the marker.
+fn strip_legacy_artifact_overlay(html: &str) -> std::borrow::Cow<'_, str> {
+    let Some((start, end)) = script_block_around(html, LEGACY_OVERLAY_MARKER) else {
+        return std::borrow::Cow::Borrowed(html);
+    };
+    let reload = artifact_reload_script();
+    let mut out = String::with_capacity(html.len() - (end - start) + reload.len());
+    out.push_str(&html[..start]);
+    out.push_str(reload);
+    out.push_str(&html[end..]);
+    std::borrow::Cow::Owned(out)
 }
 
 /// GET /artifact/state/:token — the scaffold's live-reload poll (spec 149).
@@ -3880,27 +3894,6 @@ pub(crate) fn frontend_dist_asset(app: &AppHandle, path: &str) -> Response {
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-/// GET /timeline — read-only project decision/requirement history (spec 253).
-async fn handle_timeline() -> Response {
-    app_page_response(AppPage::new("timeline", "Timeline", Scheme::Auto).with_lang("th"))
-}
-
-/// GET /timeline.json?harness=<id> — bounded local records for one Harness
-/// project plus the spec 266 trace (chains, conflict pairs).
-/// Read-only: it never writes sidecar files.
-async fn handle_timeline_json(
-    AxumState(state): AxumState<Arc<HookServerState>>,
-    Query(query): Query<TimelineQuery>,
-) -> Response {
-    let Some(project_dir) = state.hook_server.project_dir_for_harness(&query.harness) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    match crate::timeline_conflicts::trace_project(&project_dir) {
-        Ok(listing) => secured_json_response(StatusCode::OK, listing),
-        Err(error) => secured_json_response(StatusCode::BAD_REQUEST, json!({ "error": error })),
-    }
-}
-
 /// GET /commands — fixed external-browser built-in `#` command reference (spec 185).
 async fn handle_commands() -> Response {
     app_page_response(AppPage::new("commands", "Commands", Scheme::Dark))
@@ -3932,17 +3925,9 @@ async fn handle_tools() -> Response {
 fn tool_category(name: &str) -> &'static str {
     match name {
         "handoff_set" => "memory",
-        "lesson_record" | "lesson_retire" => "lessons",
         "peer_send" | "peer_list" => "peering",
         "artifact_new" | "artifact_register" | "artifact_cancel" => "artifacts",
         "attention_flag" | "attention_resolve" => "attention",
-        "timeline_record"
-        | "timeline_list"
-        | "timeline_merge"
-        | "timeline_pending_resolve"
-        | "timeline_conflict_list"
-        | "timeline_conflict_record"
-        | "timeline_conflict_checked" => "timeline",
         "review_outcome" | "mark_review_priority" => "review",
         // spec 211: the Review Board is an authored surface, grouped with the
         // other path-handoff surfaces rather than with the `review_outcome`
@@ -4442,8 +4427,8 @@ async fn handle_review_asset(
 }
 
 /// GET /doc-state?harness=<id>&path=<rel> — current sha256 of a repo `.md`, so
-/// the docs-browser feedback overlay can live-reload the page when a lane edits
-/// the source file (spec 172). Tokenless, keyed by harness+path like `/doc`.
+/// the `/doc` reader can live-reload the page when a lane edits the source file
+/// (spec 172; the comment picker it was added for is gone, spec 418). Tokenless, keyed by harness+path like `/doc`.
 /// 404 on unknown harness / failed path validation / unreadable file.
 async fn handle_doc_state(
     AxumState(state): AxumState<Arc<HookServerState>>,
@@ -4470,119 +4455,11 @@ async fn handle_doc_state(
     resp
 }
 
-/// POST /doc-feedback?harness=<id>&path=<rel> — the browser submits a comment
-/// batch on a rendered doc (spec 172). Tokenless: keyed by harness+path, the same
-/// addressing the read uses (ADR-0010, amended — the surface gains a write
-/// channel). A doc has no owning lane, so the frontend routes the batch to the
-/// harness's ACTIVE lane. Validates path + caps, then runs the synchronous bus
-/// round-trip (fresh request id → emit `acp-docs-feedback-received` → await the
-/// frontend's accept). A 200 means the batch entered the lane's feedback queue,
-/// NOT that the lane acted on it. On bus timeout the browser may retry the same
-/// `batchId` (the frontend de-dupes).
-async fn handle_doc_feedback(
-    AxumState(state): AxumState<Arc<HookServerState>>,
-    Query(query): Query<DocQuery>,
-    Json(body): Json<Value>,
-) -> Response {
-    let project_dir = match state.hook_server.docs_project_dir(&query.harness) {
-        Some(dir) => dir,
-        None => return StatusCode::NOT_FOUND.into_response(),
-    };
-    let normalized = normalize_relative_link(StdPath::new(""), &query.path)
-        .unwrap_or_else(|| query.path.clone());
-    // Same containment boundary as `/doc`: a feedback POST can only target a real
-    // `.md` file under the harness <cwd> (traversal/symlink/wrong-ext → 404/400).
-    if validate_doc_path(StdPath::new(&project_dir), &normalized, &["md"]).is_err() {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-
-    let batch_id = body.get("batchId").and_then(|v| v.as_str()).unwrap_or("");
-    if batch_id.trim().is_empty() {
-        return (StatusCode::BAD_REQUEST, "missing batchId").into_response();
-    }
-    let Some(comments) = body.get("comments").and_then(|v| v.as_array()) else {
-        return (StatusCode::BAD_REQUEST, "missing comments").into_response();
-    };
-    if comments.is_empty() {
-        return (StatusCode::BAD_REQUEST, "empty comments").into_response();
-    }
-    if comments.len() > FEEDBACK_COMMENTS_MAX {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
-    }
-    // Validate the required shape BEFORE the bus round-trip so a malformed comment
-    // can't poison the batchId (queued + de-duped, then thrown in the composer).
-    for c in comments {
-        let body_ok = c
-            .get("body")
-            .and_then(|v| v.as_str())
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        if !body_ok {
-            return (StatusCode::BAD_REQUEST, "comment missing non-empty body").into_response();
-        }
-    }
-    // Cap the untrusted text fields server-side before they reach a composed prompt.
-    for c in comments {
-        let over = |key: &str, max: usize| {
-            c.get(key)
-                .and_then(|v| v.as_str())
-                .map(|s| s.chars().count() > max)
-                .unwrap_or(false)
-        };
-        if over("body", FEEDBACK_BODY_MAX) || over("quote", FEEDBACK_QUOTE_MAX) {
-            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
-        }
-    }
-
-    let request_id = format!("df-{}-{}", now_ms(), rand_suffix());
-    let rx = state.hook_server.register_bus_reply(request_id.clone());
-    state.app_handle.emit_or_log(
-        "acp-docs-feedback-received",
-        json!({
-            "harnessId": query.harness,
-            "docPath": normalized,
-            "batchId": batch_id,
-            "comments": comments,
-            "requestId": request_id,
-        }),
-    );
-    let reply = match tokio::time::timeout(BUS_REPLY_TIMEOUT, rx).await {
-        Ok(Ok(value)) => value,
-        Ok(Err(_)) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "status": "retry" })),
-            )
-                .into_response();
-        }
-        Err(_) => {
-            state.hook_server.drop_bus_reply(&request_id);
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "status": "retry" })),
-            )
-                .into_response();
-        }
-    };
-    if reply
-        .get("accepted")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
-        return Json(json!({ "status": "accepted" })).into_response();
-    }
-    (
-        StatusCode::CONFLICT,
-        Json(json!({ "status": "no-live-lane" })),
-    )
-        .into_response()
-}
-
 /// POST /doc-artifact?harness=<id>&path=<rel> — the docs browser asks the
 /// harness's active lane to create a normal lane-authored HTML artifact from a
 /// source markdown file (spec 174). The browser owns the default title; Rust
-/// validates path/title and uses the same synchronous bus round-trip as docs
-/// feedback. A 200 means the request entered the active lane's queue, NOT that
+/// validates path/title and runs a synchronous bus round-trip (fresh request id
+/// → emit `acp-docs-artifact-requested` → await the frontend's accept). A 200 means the request entered the active lane's queue, NOT that
 /// the artifact has been created yet.
 async fn handle_doc_artifact(
     AxumState(state): AxumState<Arc<HookServerState>>,
@@ -4635,130 +4512,6 @@ async fn handle_doc_artifact(
         }
     };
     doc_artifact_reply_response(&reply)
-}
-
-/// POST /artifact/feedback/:token — the browser submits a comment batch (spec
-/// 149). Validates the token + caps, then runs the synchronous bus round-trip
-/// (fresh request id → emit `acp-artifact-feedback-received` → await the
-/// frontend's accept). A 200 means the batch entered the lane's feedback queue,
-/// NOT that the lane acted on it. On bus timeout the browser may retry the same
-/// `batchId` (the frontend de-dupes), so the failure is non-success, not a
-/// silent drop.
-async fn handle_artifact_feedback(
-    AxumState(state): AxumState<Arc<HookServerState>>,
-    Path(token): Path<String>,
-    Json(body): Json<Value>,
-) -> Response {
-    let info = match state.hook_server.lookup_feedback_token(&token) {
-        FeedbackLookup::Unknown => return StatusCode::NOT_FOUND.into_response(),
-        FeedbackLookup::Revoked => return StatusCode::GONE.into_response(),
-        FeedbackLookup::Found(info) => info,
-    };
-    let batch_id = body.get("batchId").and_then(|v| v.as_str()).unwrap_or("");
-    if batch_id.trim().is_empty() {
-        return (StatusCode::BAD_REQUEST, "missing batchId").into_response();
-    }
-    let comments = body.get("comments").and_then(|v| v.as_array());
-    let Some(comments) = comments else {
-        return (StatusCode::BAD_REQUEST, "missing comments").into_response();
-    };
-    if comments.is_empty() {
-        return (StatusCode::BAD_REQUEST, "empty comments").into_response();
-    }
-    if comments.len() > FEEDBACK_COMMENTS_MAX {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
-    }
-    // Validate the required runtime shape BEFORE the bus round-trip. A malformed
-    // comment (no string `body`, no `anchor` object) that passed only the cap
-    // checks would later throw in the frontend prompt composer — after the batch
-    // was queued, cleared, and its batchId marked seen — silently losing the
-    // feedback and permanently de-duping every retry. Reject up front (400, no
-    // emit) so the batchId is never poisoned.
-    for c in comments {
-        let body_ok = c
-            .get("body")
-            .and_then(|v| v.as_str())
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        if !body_ok {
-            return (StatusCode::BAD_REQUEST, "comment missing non-empty body").into_response();
-        }
-        if !c.get("anchor").map(|a| a.is_object()).unwrap_or(false) {
-            return (StatusCode::BAD_REQUEST, "comment missing anchor object").into_response();
-        }
-    }
-    // Cap untrusted field lengths server-side (defense-in-depth alongside the
-    // scaffold's own caps) before the content ever reaches a composed prompt.
-    for c in comments {
-        let over = |key: &str, max: usize| {
-            c.get(key)
-                .and_then(|v| v.as_str())
-                .map(|s| s.chars().count() > max)
-                .unwrap_or(false)
-        };
-        if over("body", FEEDBACK_BODY_MAX)
-            || over("quote", FEEDBACK_QUOTE_MAX)
-            || c.get("anchor")
-                .map(|a| {
-                    a.get("outerHTML")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.chars().count() > FEEDBACK_OUTERHTML_MAX)
-                        .unwrap_or(false)
-                })
-                .unwrap_or(false)
-        {
-            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
-        }
-    }
-
-    let request_id = format!("fb-{}-{}", now_ms(), rand_suffix());
-    let rx = state.hook_server.register_bus_reply(request_id.clone());
-    state.app_handle.emit_or_log(
-        "acp-artifact-feedback-received",
-        json!({
-            "harnessId": info.harness_id,
-            "laneLabel": info.lane_label,
-            "artifactId": info.artifact_id,
-            "artifactTitle": info.title,
-            "batchId": batch_id,
-            "comments": comments,
-            "requestId": request_id,
-        }),
-    );
-    let reply = match tokio::time::timeout(BUS_REPLY_TIMEOUT, rx).await {
-        Ok(Ok(value)) => value,
-        Ok(Err(_)) => {
-            // Listener dropped without replying — retryable.
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "status": "retry" })),
-            )
-                .into_response();
-        }
-        Err(_) => {
-            state.hook_server.drop_bus_reply(&request_id);
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "status": "retry" })),
-            )
-                .into_response();
-        }
-    };
-    let accepted = reply
-        .get("accepted")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    if accepted {
-        return Json(json!({ "status": "accepted" })).into_response();
-    }
-    match reply.get("reason").and_then(|v| v.as_str()) {
-        Some("revoked") => StatusCode::GONE.into_response(),
-        _ => (
-            StatusCode::CONFLICT,
-            Json(json!({ "status": "no-live-lane" })),
-        )
-            .into_response(),
-    }
 }
 
 async fn handle_bus_tool_call(
@@ -4826,35 +4579,10 @@ async fn handle_bus_tool_call(
     }
     let outcome = match name {
         "handoff_set" => handoff_set(&state.hook_server, harness_id, lane_label, arguments),
-        "lesson_record" => lesson_record(state, harness_id, lane_label, arguments),
-        "lesson_retire" => lesson_retire(state, harness_id, lane_label, arguments),
         "peer_send" => peer_send(state, harness_id, lane_label, arguments).await,
         "peer_list" => peer_list(state, harness_id).await,
         "attention_flag" => attention_flag(state, harness_id, lane_label, arguments).await,
         "attention_resolve" => attention_resolve(state, harness_id, lane_label, arguments).await,
-        "timeline_record" => timeline_record(&state.hook_server, harness_id, lane_label, arguments),
-        "timeline_list" => timeline_list(&state.hook_server, harness_id, arguments),
-        "timeline_merge" => timeline_merge(&state.hook_server, harness_id, lane_label, arguments),
-        "timeline_pending_resolve" => timeline_pending_resolve(
-            &state.hook_server,
-            harness_id,
-            lane_label,
-            arguments,
-            |payload| {
-                state
-                    .app_handle
-                    .emit_or_log("acp-timeline-changed", payload)
-            },
-        ),
-        "timeline_conflict_list" => {
-            timeline_conflict_list(&state.hook_server, harness_id, arguments)
-        }
-        "timeline_conflict_record" => {
-            timeline_conflict_record(&state.hook_server, harness_id, lane_label, arguments)
-        }
-        "timeline_conflict_checked" => {
-            timeline_conflict_checked(&state.hook_server, harness_id, lane_label, arguments)
-        }
         "review_outcome" => review_outcome(state, harness_id, lane_label, arguments).await,
         "mark_review_priority" => {
             mark_review_priority(state, harness_id, lane_label, arguments).await
@@ -5073,362 +4801,6 @@ async fn peer_list(state: &HookServerState, harness_id: &str) -> Result<Value, S
     }
 }
 
-/// spec 289: the conflict-check rule rides on every `timeline_record` ack instead
-/// of the per-turn lane context — the agent only needs it right after a record.
-const TIMELINE_CONFLICT_CHECK: &str =
-    "Compare this event ONLY against the other live events of its \
-     topic (timeline_list { topic_id }). Opposite decisions on the same subject with nothing newer \
-     settling them → timeline_conflict_record `confirmed`; if this event settles an open pair → \
-     `resolved` with it as `resolution_event_id`. Then call timeline_conflict_checked { topic_id, \
-     event_ids: [this event_id] } even when nothing conflicted. Decide yourself; never ask the \
-     human to pick pairs. Events linked by `supersedes` are history, not conflicts. Write \
-     `rationale` in natural Thai; keep technical terms and IDs in English.";
-
-/// Persist evidence-backed history selected by the working lane.
-fn timeline_record(
-    hook_server: &HookServer,
-    harness_id: &str,
-    lane_label: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let request: crate::timeline::TimelineDirectRecordRequest =
-        serde_json::from_value(arguments)
-            .map_err(|error| format!("invalid timeline_record arguments: {error}"))?;
-    let project_dir = timeline_project_dir(hook_server, harness_id, "timeline_record")?;
-    let result = crate::timeline::record_direct_project(&project_dir, lane_label, request)?;
-    let mut ack = json!({
-        "event_id": result.event.id,
-        "topic_id": result.event.topic_id,
-        "path": result.event.path,
-        "disposition": result.disposition,
-        "new_topic": result.new_topic,
-        // spec 289: just-in-time follow-up. Every successful record — a new topic
-        // included — must be marked checked, or its topic stays in
-        // timeline_conflict_list's `unchecked` set.
-        "conflict_check": TIMELINE_CONFLICT_CHECK,
-    });
-    // spec 262: advisory tail. Present only when it carries information, so the
-    // common "appended to the topic I was given" ack stays small.
-    if let Value::Object(ref mut object) = ack {
-        if !result.existing_topics.is_empty() {
-            object.insert(
-                "existing_topics".to_string(),
-                serde_json::to_value(&result.existing_topics)
-                    .map_err(|error| format!("failed to encode timeline topics: {error}"))?,
-            );
-            object.insert(
-                "notice".to_string(),
-                json!(
-                    "This created a NEW topic. Read existing_topics and the relevant events; \
-                     if they cover the same subject, use timeline_merge with a rationale to \
-                     repair grouping and reuse the canonical topic_id."
-                ),
-            );
-        }
-        if !result.warnings.is_empty() {
-            object.insert("warnings".to_string(), json!(result.warnings));
-        }
-    }
-    Ok(ack)
-}
-
-/// Repair topic grouping without changing event contents; retain lane provenance.
-fn timeline_merge(
-    hook_server: &HookServer,
-    harness_id: &str,
-    lane_label: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Request {
-        from: Option<String>,
-        into: Option<String>,
-        #[serde(default)]
-        undo: bool,
-        rationale: String,
-    }
-    if arguments.get("undo") == Some(&Value::Bool(true))
-        && (arguments.get("from").is_some() || arguments.get("into").is_some())
-    {
-        return Err("undo reverses the most recent merge: omit from and into".to_string());
-    }
-    let request: Request = serde_json::from_value(arguments)
-        .map_err(|error| format!("invalid timeline_merge arguments: {error}"))?;
-    let rationale = request.rationale.trim().to_string();
-    if rationale.is_empty() || rationale.chars().count() > 1000 {
-        return Err("rationale must contain 1–1000 characters".to_string());
-    }
-    let authorization = Some(crate::timeline::TimelineMergeAuthorization {
-        lane_label: lane_label.to_string(),
-        rationale,
-    });
-    let from = request
-        .from
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let into = request
-        .into
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let project_dir = timeline_project_dir(hook_server, harness_id, "timeline_merge")?;
-    if request.undo {
-        if from.is_some() || into.is_some() {
-            return Err("undo reverses the most recent merge: omit from and into".to_string());
-        }
-        let undone = crate::timeline::undo_last_merge_project(&project_dir, authorization)?;
-        return Ok(json!({
-            "merge_id": undone.merge_id,
-            "restored_events": undone.restored_events,
-            "from_topic_id": undone.from_topic_id,
-            "into_topic_id": undone.into_topic_id,
-        }));
-    }
-    let (Some(from), Some(into)) = (from, into) else {
-        return Err("from and into are required unless undo is true".to_string());
-    };
-    let merged = crate::timeline::merge_topics_project(&project_dir, from, into, authorization)?;
-    Ok(json!({
-        "merge_id": merged.merge_id,
-        "moved_events": merged.moved_events,
-        "from_topic_id": merged.from_topic_id,
-        "from_topic_title": merged.from_topic_title,
-        "into_topic_id": merged.into_topic_id,
-        "into_topic_title": merged.into_topic_title,
-        "backup_path": merged.backup_path,
-        "undo": "call timeline_merge with undo: true to reverse this",
-    }))
-}
-
-/// Read-only project timeline discovery (spec 262). A lane that cannot see the
-/// existing topics invents a new one every session, so one subject fragments
-/// across several `topic_id` values (wk-j/krypton#27). Writes nothing.
-fn timeline_list(
-    hook_server: &HookServer,
-    harness_id: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Request {
-        topic_id: Option<String>,
-        query: Option<String>,
-        event_id: Option<String>,
-        #[serde(default)]
-        pending: bool,
-        limit: Option<u64>,
-    }
-    if ["topic_id", "query", "event_id", "limit"]
-        .iter()
-        .any(|field| arguments.get(field).is_some_and(Value::is_null))
-    {
-        return Err(
-            "timeline_list optional fields must have their declared type, not null".to_string(),
-        );
-    }
-    let request: Request = serde_json::from_value(arguments)
-        .map_err(|error| format!("invalid timeline_list arguments: {error}"))?;
-    if request.event_id.is_some() && request.pending
-        || (request.event_id.is_some() || request.pending)
-            && (request.topic_id.is_some() || request.query.is_some())
-    {
-        return Err(
-            "event_id and pending are exclusive modes; omit topic_id and query".to_string(),
-        );
-    }
-    let max_limit = if request.pending { 20 } else { 50 };
-    if request
-        .limit
-        .is_some_and(|limit| limit == 0 || limit > max_limit)
-    {
-        return Err(format!(
-            "limit must be an integer between 1 and {max_limit}"
-        ));
-    }
-    for (field, value, max) in [
-        ("topic_id", request.topic_id.as_deref(), 80),
-        ("event_id", request.event_id.as_deref(), 64),
-    ] {
-        if value.is_some_and(|value| value.trim().is_empty() || value.chars().count() > max) {
-            return Err(format!("{field} must contain 1–{max} characters"));
-        }
-    }
-    if request
-        .query
-        .as_ref()
-        .is_some_and(|query| query.chars().count() > 120)
-    {
-        return Err("query must be at most 120 characters".to_string());
-    }
-    let limit = request.limit.unwrap_or_default() as usize;
-    let project_dir = timeline_project_dir(hook_server, harness_id, "timeline_list")?;
-    if let Some(event_id) = request.event_id {
-        return Ok(
-            json!({ "event": crate::timeline::event_detail_project(&project_dir, &event_id)? }),
-        );
-    }
-    if request.pending {
-        let listing = crate::timeline::list_pending_project(&project_dir, limit)?;
-        let mut value = serde_json::to_value(&listing)
-            .map_err(|error| format!("failed to encode timeline pending listing: {error}"))?;
-        if listing.remaining_pending > 0 {
-            value["continuation"] = json!(TIMELINE_PENDING_CONTINUATION);
-        }
-        return Ok(value);
-    }
-    let value = match request.topic_id {
-        Some(topic_id) => serde_json::to_value(crate::timeline::list_topic_events_project(
-            &project_dir,
-            &topic_id,
-            request.query.as_deref(),
-            limit,
-        )?),
-        None => serde_json::to_value(crate::timeline::list_topics_project(
-            &project_dir,
-            request.query.as_deref(),
-            limit,
-        )?),
-    };
-    value.map_err(|error| format!("failed to encode timeline listing: {error}"))
-}
-
-const TIMELINE_PENDING_CONTINUATION: &str =
-    "During this ordinary write-capable working turn, assess each legacy candidate using its \
-     evidence and timeline_list event detail. Resolve supported durable facts with record, \
-     known facts with duplicate plus a canonical event_id, and unsupported/non-durable claims \
-     with discard. Supply a rationale; never ask for human approval or use attention_flag. \
-     Read timeline_list {pending:true} again until no actionable candidates remain. If only \
-     diagnostics remain, report the technical problem without claiming the queue is empty \
-     or repeating the same unreadable listing forever. No extra model turn, item/turn cap, \
-     or five-topic migration cap. Explicit read-only scope defers work to a write-capable turn.";
-
-fn timeline_pending_resolve(
-    hook_server: &HookServer,
-    harness_id: &str,
-    lane_label: &str,
-    arguments: Value,
-    emit_changed: impl FnOnce(Value),
-) -> Result<Value, String> {
-    let request: crate::timeline::TimelinePendingResolveRequest = serde_json::from_value(arguments)
-        .map_err(|error| format!("invalid timeline_pending_resolve arguments: {error}"))?;
-    let project_dir = timeline_project_dir(hook_server, harness_id, "timeline_pending_resolve")?;
-    let result = crate::timeline::resolve_pending_project(&project_dir, lane_label, request)?;
-    let mut ack = json!({
-        "pending_id": result.pending_id,
-        "outcome": result.outcome,
-        "event_id": result.event_id,
-        "resolution_path": result.resolution_path,
-        "remaining_pending": result.remaining_pending,
-    });
-    if let Some(event) = &result.event {
-        ack["event_id"] = json!(event.id);
-        ack["topic_id"] = json!(event.topic_id);
-        ack["path"] = json!(event.path);
-        ack["conflict_check"] = json!(TIMELINE_CONFLICT_CHECK);
-    }
-    if result.remaining_pending > 0 {
-        ack["continuation"] = json!(TIMELINE_PENDING_CONTINUATION);
-    }
-    emit_changed(json!({ "harnessId": harness_id, "pendingCount": result.remaining_pending }));
-    Ok(ack)
-}
-
-fn timeline_project_dir(
-    hook_server: &HookServer,
-    harness_id: &str,
-    tool: &str,
-) -> Result<std::path::PathBuf, String> {
-    hook_server
-        .project_dir_for_harness(harness_id)
-        .ok_or_else(|| format!("{tool} is unavailable without a local project workspace"))
-}
-
-/// spec 267: read half of agent-run conflict review — open pairs plus the
-/// topics whose live events no agent has compared yet. Writes nothing.
-fn timeline_conflict_list(
-    hook_server: &HookServer,
-    harness_id: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let topic_id = arguments.get("topic_id").and_then(Value::as_str);
-    let include_closed = arguments.get("state").and_then(Value::as_str) == Some("all");
-    let project_dir = timeline_project_dir(hook_server, harness_id, "timeline_conflict_list")?;
-    serde_json::to_value(crate::timeline_conflicts::agent_list_project(
-        &project_dir,
-        topic_id,
-        include_closed,
-    )?)
-    .map_err(|error| format!("failed to encode conflict listing: {error}"))
-}
-
-/// spec 267: the lane agent records a pair and its verdict in one call; the
-/// reviewer is the calling lane, never a payload field.
-fn timeline_conflict_record(
-    hook_server: &HookServer,
-    harness_id: &str,
-    lane_label: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let verdict: crate::timeline_conflicts::TimelineConflictVerdict = serde_json::from_value(
-        arguments.get("verdict").cloned().unwrap_or(Value::Null),
-    )
-    .map_err(|_| {
-        "verdict must be confirmed, dismissed, insufficient_evidence, or resolved".to_string()
-    })?;
-    let optional = |key: &str| {
-        arguments
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    };
-    let request = crate::timeline_conflicts::ConflictRecordRequest {
-        event_a: required_string(&arguments, "event_a")?,
-        event_b: required_string(&arguments, "event_b")?,
-        verdict,
-        rationale: required_string(&arguments, "rationale")?,
-        source_ref: optional("source_ref"),
-        resolution_event_id: optional("resolution_event_id"),
-    };
-    let project_dir = timeline_project_dir(hook_server, harness_id, "timeline_conflict_record")?;
-    serde_json::to_value(crate::timeline_conflicts::record_conflict_project(
-        &project_dir,
-        request,
-        lane_label,
-    )?)
-    .map_err(|error| format!("failed to encode conflict record: {error}"))
-}
-
-/// spec 267: mark the events an agent compared so the next check reads only
-/// newer ones.
-fn timeline_conflict_checked(
-    hook_server: &HookServer,
-    harness_id: &str,
-    lane_label: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let topic_id = required_string(&arguments, "topic_id")?;
-    let event_ids: Vec<String> = arguments
-        .get("event_ids")
-        .and_then(Value::as_array)
-        .map(|ids| {
-            ids.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let project_dir = timeline_project_dir(hook_server, harness_id, "timeline_conflict_checked")?;
-    serde_json::to_value(crate::timeline_conflicts::mark_checked_project(
-        &project_dir,
-        &topic_id,
-        &event_ids,
-        lane_label,
-    )?)
-    .map_err(|error| format!("failed to encode conflict checkpoint: {error}"))
-}
-
 /// attention_flag — a lane self-reports a decision needing human judgement
 /// (spec 128/130). Validates the presence floor (traded_off non-empty,
 /// uncertainty non-blank), then round-trips to the frontend: the coordinator
@@ -5608,7 +4980,6 @@ async fn review_outcome(
         return Err("reviewer_count must be at least 1".to_string());
     }
     let findings = parse_review_findings(&arguments)?;
-    let notice = (blockers > 0 && lessons_enabled(&state.config)).then_some(REVIEW_LESSON_NOTICE);
 
     let request_id = format!("rvo-{}-{}", now_ms(), rand_suffix());
     let payload = build_review_outcome_payload(ReviewOutcomePayloadInput {
@@ -5630,10 +5001,7 @@ async fn review_outcome(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false)
             {
-                Ok(match notice {
-                    Some(notice) => json!({ "recorded": true, "notice": notice }),
-                    None => json!({ "recorded": true }),
-                })
+                Ok(json!({ "recorded": true }))
             } else {
                 let reason = value
                     .get("reason")
@@ -6522,7 +5890,7 @@ fn rand_suffix() -> String {
 }
 
 /// Spec 149: an unguessable 128-bit feedback token, hex-encoded (path-safe).
-/// This is the SOLE capability for the served artifact + its feedback endpoint,
+/// This is the SOLE capability for the served artifact + its state poll,
 /// so it uses the OS CSPRNG (not the time-based `rand_suffix`). On the
 /// vanishingly rare CSPRNG failure, fall back to hashing time + a process
 /// counter so a token is still issued (degraded entropy, never panics).
@@ -6544,215 +5912,6 @@ fn feedback_token() -> String {
         out.push_str(&format!("{b:02x}"));
     }
     out
-}
-
-// ─── Global lane lessons (spec 298) ────────────────────────────────
-
-/// Just-in-time nudge on a `review_outcome` that reported blockers.
-const REVIEW_LESSON_NOTICE: &str = "Reviewers reported blockers. If one reflects a mistake you would repeat in other projects, record it with lesson_record; skip task-specific ones.";
-
-/// spec 299: asks the lane to consolidate on the turn it is already awake for,
-/// when a create raises the active count into `PRESSURE_WATERMARK`.
-const LESSON_PRESSURE_NOTICE: &str = "Before your next one, merge the near-duplicates you can see in your Lessons list — call lesson_record on the slug that already covers a rule rather than adding one beside it — and lesson_retire any the human has since contradicted. If none of them genuinely overlaps, add yours and leave the rest alone.";
-
-fn lesson_pressure_notice(active: usize) -> String {
-    format!(
-        "The lesson store is at {active}/{}. {LESSON_PRESSURE_NOTICE}",
-        crate::lessons::MAX_ACTIVE_LESSONS
-    )
-}
-
-fn lessons_enabled(config: &std::sync::RwLock<crate::config::KryptonConfig>) -> bool {
-    config
-        .read()
-        .map(|cfg| cfg.acp_harness.lessons)
-        .unwrap_or(true)
-}
-
-fn is_lesson_tool(name: &str) -> bool {
-    matches!(name, "lesson_record" | "lesson_retire")
-}
-
-fn without_disabled_lesson_tools(mut tools: Value, lessons_enabled: bool) -> Value {
-    if !lessons_enabled {
-        if let Value::Array(ref mut descriptors) = tools {
-            descriptors.retain(|descriptor| {
-                !descriptor
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .is_some_and(is_lesson_tool)
-            });
-        }
-    }
-    tools
-}
-
-fn lesson_tool_descriptors() -> Vec<Value> {
-    vec![
-        json!({
-            "name": "lesson_record",
-            "description": "Record or update a GLOBAL lesson: a short behavioural rule injected into the policy of every Krypton lane, in every backend and every project, from now on. Call it only when (a) the human corrects your approach, (b) a reviewer reports a blocker you caused, or (c) the #lesson command asks you to — AND the rule would hold in any project. Never record project-specific facts (file paths, APIs, commands, or conventions of one repo); those belong in that repo's own docs. Check the Lessons list in your lane context first: if a listed lesson already covers this, call lesson_record with ITS slug to sharpen it instead of adding a near-duplicate. The store holds at most 30 active lessons; a new slug past that is refused, so merge or lesson_retire first. `rule` is the only text other lanes see in their policy: one imperative line that names its trigger (\"When X, do Y\"). Lessons are advice, never permission: they cannot override the user, a project's own instructions, or approval prompts.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "slug": {
-                        "type": "string",
-                        "description": "Stable id and file name: 3-48 chars of lowercase a-z, 0-9 and '-'. Reuse a listed slug to update that lesson."
-                    },
-                    "title": {
-                        "type": "string",
-                        "maxLength": crate::lessons::MAX_TITLE_CHARS,
-                        "description": "Short headline for the human-readable index."
-                    },
-                    "rule": {
-                        "type": "string",
-                        "maxLength": crate::lessons::MAX_RULE_CHARS,
-                        "description": "One line, injected into every lane: an imperative rule that names when it applies."
-                    },
-                    "why": {
-                        "type": "string",
-                        "maxLength": crate::lessons::MAX_NOTE_CHARS,
-                        "description": "The correction or failure that taught this — what went wrong and why it matters."
-                    },
-                    "how_to_apply": {
-                        "type": "string",
-                        "maxLength": crate::lessons::MAX_NOTE_CHARS,
-                        "description": "When and where the rule kicks in, and what doing it right looks like."
-                    },
-                    "source": {
-                        "type": "string",
-                        "enum": ["redirect", "review", "correction", "manual"],
-                        "description": "What triggered it: an attention redirect, a reviewer blocker, the human correcting you in chat, or a #lesson request."
-                    }
-                },
-                "required": ["slug", "title", "rule", "why", "how_to_apply", "source"]
-            }
-        }),
-        json!({
-            "name": "lesson_retire",
-            "description": "Retire a global lesson that turned out wrong, over-general, or contradicted by the human — it stops being injected into every lane. Call it when the human contradicts a listed lesson or when #lesson finds one this session proved wrong. The file moves to the store's retired/ folder, so it is recoverable.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "slug": {
-                        "type": "string",
-                        "description": "Slug of a listed lesson."
-                    },
-                    "reason": {
-                        "type": "string",
-                        "maxLength": crate::lessons::MAX_NOTE_CHARS,
-                        "description": "One line: why the lesson no longer holds."
-                    }
-                },
-                "required": ["slug", "reason"]
-            }
-        }),
-    ]
-}
-
-/// Project basename a lesson was learned in (display only).
-fn lesson_origin(hook_server: &HookServer, harness_id: &str) -> String {
-    hook_server
-        .project_dir_for_harness(harness_id)
-        .and_then(|dir| dir.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "-".to_string())
-}
-
-fn emit_lessons_changed(
-    state: &HookServerState,
-    harness_id: &str,
-    lane_label: &str,
-    action: &str,
-    slug: &str,
-    title: &str,
-    active: usize,
-) {
-    state.app_handle.emit_or_log(
-        "acp-lessons-changed",
-        json!({
-            "harnessId": harness_id,
-            "laneLabel": lane_label,
-            "action": action,
-            "slug": slug,
-            "title": title,
-            // spec 299: the transcript line shows the pressure without the
-            // human opening INDEX.md.
-            "active": active,
-            "cap": crate::lessons::MAX_ACTIVE_LESSONS,
-        }),
-    );
-}
-
-fn lesson_store_dir(state: &HookServerState) -> Result<PathBuf, String> {
-    if !lessons_enabled(&state.config) {
-        return Err("lessons are disabled ([acp_harness] lessons = false)".to_string());
-    }
-    state
-        .hook_server
-        .lessons_dir()
-        .ok_or_else(|| "cannot resolve the lesson store directory".to_string())
-}
-
-fn lesson_record(
-    state: &HookServerState,
-    harness_id: &str,
-    lane_label: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let dir = lesson_store_dir(state)?;
-    let input = crate::lessons::validate_input(
-        &required_string(&arguments, "slug")?,
-        &required_string(&arguments, "title")?,
-        &required_string(&arguments, "rule")?,
-        &required_string(&arguments, "why")?,
-        &required_string(&arguments, "how_to_apply")?,
-        &required_string(&arguments, "source")?,
-    )?;
-    let slug = input.slug.clone();
-    let title = input.title.clone();
-    let origin = lesson_origin(&state.hook_server, harness_id);
-    let (action, pressure) =
-        crate::lessons::record(&dir, input, &origin, lane_label, &crate::lessons::today())?;
-    emit_lessons_changed(
-        state,
-        harness_id,
-        lane_label,
-        action.as_str(),
-        &slug,
-        &title,
-        pressure.active,
-    );
-    let mut result = json!({
-        "recorded": true,
-        "slug": slug,
-        "action": action.as_str(),
-        "active": pressure.active,
-        "cap": crate::lessons::MAX_ACTIVE_LESSONS,
-    });
-    // spec 299: only a create that raised the count into the watermark nags, so
-    // the consolidation this asks for carries no second notice. `lessons_enabled`
-    // is already enforced above by `lesson_store_dir`.
-    if pressure.crowded {
-        result["notice"] = json!(lesson_pressure_notice(pressure.active));
-    }
-    Ok(result)
-}
-
-fn lesson_retire(
-    state: &HookServerState,
-    harness_id: &str,
-    lane_label: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let dir = lesson_store_dir(state)?;
-    let slug = required_string(&arguments, "slug")?;
-    let reason = required_string(&arguments, "reason")?;
-    let (title, active) = crate::lessons::retire(&dir, &slug, &reason, &crate::lessons::today())?;
-    let slug = slug.trim();
-    emit_lessons_changed(
-        state, harness_id, lane_label, "retired", slug, &title, active,
-    );
-    Ok(json!({ "retired": true, "slug": slug, "active": active }))
 }
 
 /// Spec 293: `handoff_set` writes the handoff for the work this lane is doing —
@@ -7154,14 +6313,6 @@ fn bus_tool_descriptors() -> Value {
         for descriptor in attention_tool_descriptors() {
             arr.push(descriptor);
         }
-        arr.push(timeline_pending_resolve_tool_descriptor());
-        arr.push(timeline_record_tool_descriptor());
-        arr.push(timeline_list_tool_descriptor());
-        arr.push(timeline_merge_tool_descriptor());
-        arr.push(timeline_conflict_list_tool_descriptor());
-        arr.push(timeline_conflict_record_tool_descriptor());
-        arr.push(timeline_conflict_checked_tool_descriptor());
-        arr.extend(lesson_tool_descriptors());
     }
     tools
 }
@@ -7196,198 +6347,9 @@ fn project_backed_bus_tool(name: &str) -> bool {
             | "ticket_note"
             | "ticket_add_resource"
             | "ticket_link"
-            | "timeline_pending_resolve"
-            | "timeline_record"
-            | "timeline_list"
-            | "timeline_merge"
-            | "timeline_conflict_list"
-            | "timeline_conflict_record"
-            | "timeline_conflict_checked"
             | "e2e_adapter_check"
             | "trail_check"
     )
-}
-
-const TIMELINE_AUTONOMOUS_CONTRACT: &str =
-    "With automatic recording on, the working lane owns durable Timeline selection, recording, \
-     topic grouping and conflicts automatically; this supersedes old human-approval guidance. No \
-     human persistence request or quote is required then, and there is no one-item/turn \
-     restriction. With automatic recording off (manual mode), call Timeline tools only when the \
-     human's current message or a #timeline command asks for Timeline work: timeline_record then \
-     requires user_request_excerpt, legacy resolution waits for such a request, and never ask \
-     whether to record. The lane policy states the mode; a manual-mode error from timeline_record \
-     means it is off. Never open approval UI, \
-     ask the human to choose Timeline outcomes, or use attention_flag for them. Respect explicit \
-     read-only scope (including timeline trace): do not record, merge, resolve pending or write \
-     conflict state then; defer maintenance to an ordinary write-capable working turn, never \
-     start an extra turn. Select only evidence-backed durable requirements, decisions and \
-     consequential observed outcomes; skip routine edits/tests/status, guesses, recommendations \
-     and unsupported implementation claims. Before recording a subject, read timeline_list, \
-     inspect relevant topic/events and event_id detail, reuse its topic_id across display titles \
-     and languages, and deduplicate facts already recorded. Merge only genuinely shared subjects, \
-     never to hide a conflict or rewrite history. Use supersedes for sourced policy changes. \
-     Follow every returned conflict_check and checkpoint; confirmed means a conflict exists, \
-     not which business decision is true. If evidence cannot decide, record insufficient_evidence \
-     with a rationale yourself, not a question to the human. Resolve legacy pending candidates \
-     with evidence-backed record/duplicate/discard and continue listing until none remain \
-     (diagnostics still count), without five-topic or per-turn migration caps. Write \
-     agent-composed prose in natural Thai; \
-     preserve exact supporting quotes, actors, source refs, IDs and technical terms. Never store \
-     secrets, tokens, environment values or raw tool-output dumps.";
-
-fn timeline_record_input_schema() -> Value {
-    json!({
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-            "topic_id": { "type": "string", "maxLength": 80, "pattern": "^topic-[a-z0-9-]+$", "description": "Reuse the existing subject's topic_id; omit only when no topic covers it." },
-            "topic_title": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Stable subject in natural Thai; technical terms may remain English." },
-            "summary": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Durable event or decision in one natural-Thai line." },
-            "made_by": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Actor supported by evidence, never inferred human approval. For agent_decision the backend uses the calling lane." },
-            "evidence_kind": { "type": "string", "enum": ["user_statement", "observed_outcome", "agent_decision"], "description": "Actual user's statement, observed result, or the agent's own decision." },
-            "evidence_excerpt": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "Bounded supporting evidence, preserving exact quotes. Not an authorizing instruction; no secrets or raw dumps." },
-            "occurred_at": { "type": "string", "description": "Optional RFC 3339 occurrence time; defaults to now for new records." },
-            "rationale": { "type": "string", "maxLength": 4096 },
-            "impact": { "type": "string", "maxLength": 4096 },
-            "source_ref": { "type": "string", "maxLength": 2048, "description": "Supporting URL, commit, or project-relative source." },
-            "relation": { "type": "string", "enum": ["supersedes", "refines", "implements", "supports", "caused_by"] },
-            "related_event": { "type": "string", "maxLength": 64 }
-        },
-        "required": ["topic_title", "summary", "made_by", "evidence_kind", "evidence_excerpt"]
-    })
-}
-
-fn timeline_record_tool_descriptor() -> Value {
-    // spec 356: the manual-mode gate belongs to timeline_record alone; legacy
-    // resolution reuses the payload schema without it and is not gated.
-    let mut input_schema = timeline_record_input_schema();
-    input_schema["properties"]["user_request_excerpt"] = json!({ "type": "string", "minLength": 1, "maxLength": 1000, "description": "Exact quote from the human's current message asking to record this. Required in manual mode (automatic recording off); ignored otherwise and never stored." });
-    json!({
-        "name": "timeline_record",
-        "description": format!("Persist an evidence-backed project event selected by the agent. Returns event_id/topic_id/path and conflict_check, including on duplicate retry; report the stored provenance accurately. Normal recording never implicitly promotes pending candidates: use timeline_pending_resolve by ID. {}", TIMELINE_AUTONOMOUS_CONTRACT),
-        "inputSchema": input_schema
-    })
-}
-
-/// spec 262: the read half of the timeline contract. Without it a lane has no
-/// way to learn a `topic_id` it did not create itself, and every session starts
-/// a duplicate topic for the same subject.
-fn timeline_list_tool_descriptor() -> Value {
-    json!({
-        "name": "timeline_list",
-        "description": format!("Read-only project Timeline discovery; writes nothing and opens no UI. Default returns topic digests newest-first; topic_id returns its events, optionally filtered by query. event_id instead returns a full event including evidence, rationale, impact, relations and recorder provenance. pending:true instead lists legacy candidates with reserved IDs, original fields, remaining_pending and diagnostics (default 5/max 20). event_id and pending:true cannot be combined or mixed with topic_id/query. Default/topic limits are 20/max 50. Read relevant history before recording or deciding a canonical duplicate. {}", TIMELINE_AUTONOMOUS_CONTRACT),
-        "inputSchema": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "topic_id": { "type": "string", "maxLength": 80, "pattern": "^topic-[a-z0-9-]+$", "description": "Optional: read this topic's events instead of the topic list." },
-                "query": { "type": "string", "maxLength": 120, "description": "Optional case-insensitive substring filter over topic titles and event summaries. It cannot match across languages, so prefer the unfiltered list when looking for an existing topic." },
-                "event_id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Read one complete event instead of listing topics, events or pending." },
-                "pending": { "type": "boolean", "description": "When true, list legacy intake for agent assessment instead of topics/events." },
-                "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum rows; pending mode accepts at most 20." }
-            },
-            "allOf": [
-                { "if": { "required": ["event_id"] }, "then": { "not": { "anyOf": [{ "required": ["topic_id"] }, { "required": ["query"] }, { "required": ["pending"], "properties": { "pending": { "const": true } } }] } } },
-                { "if": { "required": ["pending"], "properties": { "pending": { "const": true } } }, "then": { "not": { "anyOf": [{ "required": ["topic_id"] }, { "required": ["query"] }, { "required": ["event_id"] }] }, "properties": { "limit": { "maximum": 20 } } } }
-            ]
-        }
-    })
-}
-
-fn timeline_merge_tool_descriptor() -> Value {
-    json!({
-        "name": "timeline_merge",
-        "description": format!("Repair Timeline grouping autonomously after reading topic IDs and event detail. Supply rationale for merge or undo; the transport supplies the acting lane. Selectors must be unique, same-topic and ambiguous merges are refused, and every touched file is backed up before changing only topic_id. Event IDs, text and provenance remain unchanged. undo:true with no from/into reverses the latest merge and records acting lane/rationale. Report moved/restored count and backup provenance. {}", TIMELINE_AUTONOMOUS_CONTRACT),
-        "inputSchema": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "from": { "type": "string", "maxLength": 120, "description": "Source topic to empty: a topic_id from timeline_list, or a unique substring of its title." },
-                "into": { "type": "string", "maxLength": 120, "description": "Target topic that keeps the events: a topic_id from timeline_list, or a unique substring of its title." },
-                "undo": { "type": "boolean", "description": "Reverse the most recent merge instead of merging. Omit from and into when true." },
-                "rationale": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "Evidence-backed reason these are one subject, or reason to undo; not a human authorization quote." }
-            },
-            "required": ["rationale"],
-            "oneOf": [
-                { "required": ["undo"], "properties": { "undo": { "const": true } }, "not": { "anyOf": [{ "required": ["from"] }, { "required": ["into"] }] } },
-                { "required": ["from", "into"], "properties": { "undo": { "const": false } } }
-            ]
-        }
-    })
-}
-
-/// spec 267: conflict review is the lane agent's job end to end — find pairs,
-/// judge them, close them. The human only reads the result on `/timeline`.
-fn timeline_conflict_list_tool_descriptor() -> Value {
-    json!({
-        "name": "timeline_conflict_list",
-        "description": "Read-only view of timeline conflict review; writes nothing and opens no UI. Returns the open conflict pairs (needs review or confirmed) with the latest verdict, and `unchecked`: topics whose live events no agent has compared yet, each with `new_event_ids` (newest first) and how many events were already checked. Use it to scope work: compare ONLY `new_event_ids` against the topic's other live events (read them with timeline_list { topic_id }); never re-compare events that are already checked. Pass `topic_id` to narrow to one topic, `state: \"all\"` to include dismissed/resolved/historical pairs.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "topic_id": { "type": "string", "maxLength": 80, "pattern": "^topic-[a-z0-9-]+$", "description": "Optional: only this topic's pairs and unchecked events." },
-                "state": { "type": "string", "enum": ["open", "all"], "description": "Optional: `open` (default) or `all`." }
-            }
-        }
-    })
-}
-
-fn timeline_conflict_record_tool_descriptor() -> Value {
-    json!({
-        "name": "timeline_conflict_record",
-        "description": format!("Record your verdict on two Timeline events: create a pair or append a newer verdict (latest wins). confirmed means opposite decisions on one subject with nothing newer settling them, NOT which decision is true. resolved needs resolution_event_id or source_ref. insufficient_evidence means the records genuinely cannot decide. Use dismissed only to close an open pair that is unrelated, duplicate or evolved understanding, not for every unrelated pair. Events linked by supersedes are change history and are refused. Never invent authority or edit event contents. {}", TIMELINE_AUTONOMOUS_CONTRACT),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "event_a": { "type": "string", "maxLength": 64, "description": "Event ID from timeline_list." },
-                "event_b": { "type": "string", "maxLength": 64, "description": "The other event ID." },
-                "verdict": { "type": "string", "enum": ["confirmed", "dismissed", "insufficient_evidence", "resolved"] },
-                "rationale": { "type": "string", "maxLength": 1000, "description": "Why, in natural Thai: what each event decided and why they do or do not conflict." },
-                "resolution_event_id": { "type": "string", "maxLength": 64, "description": "For resolved: the newer event that settled the conflict." },
-                "source_ref": { "type": "string", "maxLength": 2048, "description": "Optional URL, commit, or project-relative source supporting the verdict." }
-            },
-            "required": ["event_a", "event_b", "verdict", "rationale"]
-        }
-    })
-}
-
-fn timeline_conflict_checked_tool_descriptor() -> Value {
-    json!({
-        "name": "timeline_conflict_checked",
-        "description": format!("After comparing a topic's new events, mark exactly those event_ids checked, even when nothing conflicted. Concurrent new events stay unchecked. Returns remaining_unchecked. {}", TIMELINE_AUTONOMOUS_CONTRACT),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "topic_id": { "type": "string", "maxLength": 80, "pattern": "^topic-[a-z0-9-]+$" },
-                "event_ids": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "type": "string", "maxLength": 64 } }
-            },
-            "required": ["topic_id", "event_ids"]
-        }
-    })
-}
-
-fn timeline_pending_resolve_tool_descriptor() -> Value {
-    json!({
-        "name": "timeline_pending_resolve",
-        "description": format!("Terminally assess one legacy Timeline candidate read with timeline_list {{pending:true}}. record requires a complete evidence-backed final record and preserves its reserved event ID, original evidence/time and suggesting lane; duplicate requires a real canonical event_id you inspected; discard requires a reason it is unsupported or not durable. Each outcome saves an audit receipt with the verbatim original candidate and acting lane/time/rationale. Retries return the existing terminal winner, never a second event or altered outcome. Returns remaining_pending and canonical event/conflict_check when applicable; follow continuation until the queue is empty. Malformed candidates remain pending with diagnostics, never silently discarded. {}", TIMELINE_AUTONOMOUS_CONTRACT),
-        "inputSchema": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "pending_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-                "outcome": { "type": "string", "enum": ["record", "duplicate", "discard"] },
-                "rationale": { "type": "string", "minLength": 1, "maxLength": 4096 },
-                "record": timeline_record_input_schema(),
-                "event_id": { "type": "string", "minLength": 1, "maxLength": 64 }
-            },
-            "required": ["pending_id", "outcome", "rationale"],
-            "oneOf": [
-                { "properties": { "outcome": { "const": "record" } }, "required": ["record"], "not": { "required": ["event_id"] } },
-                { "properties": { "outcome": { "const": "duplicate" } }, "required": ["event_id"], "not": { "required": ["record"] } },
-                { "properties": { "outcome": { "const": "discard" } }, "not": { "anyOf": [{ "required": ["record"] }, { "required": ["event_id"] }] } }
-            ]
-        }
-    })
 }
 
 /// spec 128: descriptors for `attention_flag` / `attention_resolve`. Spec 134
@@ -10534,8 +9496,6 @@ pub fn start(
                     get(handle_component_gallery_theme),
                 )
                 .route("/artifacts", get(handle_artifacts))
-                .route("/timeline", get(handle_timeline))
-                .route("/timeline.json", get(handle_timeline_json))
                 .route("/commands", get(handle_commands))
                 .route("/commands.json", get(handle_commands_json))
                 .route("/tools", get(handle_tools))
@@ -10590,20 +9550,18 @@ pub fn start(
                 .route("/reviews", get(handle_reviews))
                 .route("/review", get(handle_review))
                 .route("/review-asset", get(handle_review_asset))
-                // spec 172 — docs-browser inline feedback. Tokenless (keyed by
-                // harness+path, the same addressing the read uses); the POST
-                // injects a turn into the harness's active lane, and `/doc-state`
-                // backs the page's live-reload poll. Same-origin with `/doc`.
+                // Tokenless (keyed by harness+path, the same addressing the read
+                // uses): `/doc-state` backs the reader's live-reload poll and
+                // `/doc-artifact` (spec 174) queues an artifact request on the
+                // harness's active lane. Same-origin with `/doc`.
                 .route("/doc-state", get(handle_doc_state))
-                .route("/doc-feedback", post(handle_doc_feedback))
                 .route("/doc-artifact", post(handle_doc_artifact))
-                // spec 149 — artifact inline feedback. Served over loopback HTTP
-                // so the OS-browser page is same-origin with the feedback POST
-                // (no CORS, no `Origin: null`). The token in the path is the sole
-                // capability. Distinct segment counts → no route conflict.
+                // spec 133/149 — artifacts are served over loopback HTTP; the
+                // token in the path is the sole capability (read + live-reload
+                // poll; spec 418 removed the comment POST). Distinct segment
+                // counts → no route conflict.
                 .route("/artifact/{token}", get(handle_artifact_get))
                 .route("/artifact/state/{token}", get(handle_artifact_state))
-                .route("/artifact/feedback/{token}", post(handle_artifact_feedback))
                 .with_state(shared)
                 // Spec 329: the e2e explorer has its own state (sessions + e2e
                 // runs), so it needs no AppHandle and is tested on its own.
@@ -10939,7 +9897,10 @@ mod tests {
             names.contains(&"attention_resolve"),
             "attention_resolve should be advertised without per-lane opt-in"
         );
-        let timeline_tools = [
+        // Spec 416: timeline_* and lesson_* bus tools have been removed.
+        for removed in [
+            "lesson_record",
+            "lesson_retire",
             "timeline_record",
             "timeline_list",
             "timeline_merge",
@@ -10947,494 +9908,9 @@ mod tests {
             "timeline_conflict_list",
             "timeline_conflict_record",
             "timeline_conflict_checked",
-        ];
-        for name in timeline_tools {
-            assert!(names.contains(&name));
-            assert!(project_backed_bus_tool(name));
-            assert_eq!(tool_category(name), "timeline");
-        }
-        assert!(!names.contains(&"timeline_suggest"));
-        for third_party in [
-            "thirdparty_timeline_record",
-            "timeline_record_extra",
-            "timeline_suggest",
         ] {
-            assert!(!project_backed_bus_tool(third_party));
-            assert_ne!(tool_category(third_party), "timeline");
+            assert!(!names.contains(&removed), "{removed} should be removed");
         }
-        let record_schema = timeline_record_tool_descriptor()["inputSchema"].clone();
-        assert_eq!(record_schema["additionalProperties"], false);
-        assert_eq!(
-            record_schema["required"],
-            json!([
-                "topic_title",
-                "summary",
-                "made_by",
-                "evidence_kind",
-                "evidence_excerpt"
-            ])
-        );
-        assert_eq!(
-            record_schema["properties"]["evidence_kind"]["enum"],
-            json!(["user_statement", "observed_outcome", "agent_decision"])
-        );
-        assert!(record_schema["properties"]
-            .get("instruction_excerpt")
-            .is_none());
-        let resolver = timeline_pending_resolve_tool_descriptor();
-        // spec 356: only timeline_record carries the manual-mode request quote;
-        // legacy resolution is not gated by it.
-        assert!(record_schema["properties"]
-            .get("user_request_excerpt")
-            .is_some());
-        assert_eq!(
-            resolver["inputSchema"]["properties"]["record"],
-            timeline_record_input_schema()
-        );
-        assert!(
-            resolver["inputSchema"]["properties"]["record"]["properties"]
-                .get("user_request_excerpt")
-                .is_none()
-        );
-        assert_eq!(
-            resolver["inputSchema"]["oneOf"].as_array().unwrap().len(),
-            3
-        );
-        assert_eq!(resolver["inputSchema"]["additionalProperties"], false);
-        assert_eq!(
-            timeline_merge_tool_descriptor()["inputSchema"]["required"],
-            json!(["rationale"])
-        );
-        assert!(timeline_list_tool_descriptor()["inputSchema"]
-            .get("required")
-            .is_none());
-    }
-
-    struct TimelineMcpProject {
-        root: PathBuf,
-        project: PathBuf,
-        server: HookServer,
-        harness: String,
-    }
-
-    impl TimelineMcpProject {
-        fn new() -> Self {
-            let root = std::env::temp_dir().join(format!("krypton-timeline-mcp-{}", rand_suffix()));
-            let project = root.join("project");
-            std::fs::create_dir_all(&project).unwrap();
-            let server = HookServer::with_memory_dir(root.join("memory"));
-            let harness =
-                server.create_harness_memory(Some(project.to_string_lossy().into_owned()));
-            Self {
-                root,
-                project,
-                server,
-                harness,
-            }
-        }
-
-        /// spec 356: projects default to manual mode, so a recording test
-        /// quotes the human's request to record.
-        fn record(&self, mut args: Value) -> Value {
-            args["user_request_excerpt"] = json!("บันทึกเรื่องนี้ลง timeline");
-            timeline_record(&self.server, &self.harness, "Codex-test", args).unwrap()
-        }
-
-        fn list(&self, args: Value) -> Value {
-            timeline_list(&self.server, &self.harness, args).unwrap()
-        }
-
-        fn seed_pending(&self, id: &str, summary: &str) -> String {
-            let markdown = format!(
-                "---\nschema: 1\nid: \"{id}\"\nstatus: \"pending\"\n\
-                 topic_title: \"นโยบาย Upload\"\noccurred_at: \"2026-01-01T00:00:00Z\"\n\
-                 made_by: \"Product owner\"\nsuggested_at: \"2026-01-02T00:00:00Z\"\n\
-                 suggested_by_lane: \"Legacy-lane\"\nsource_ref: \"docs/old-policy.md\"\n---\n\
-                 # {summary}\n\n## Evidence\nUploads require metadata.\n\n\
-                 ## Rationale\nข้อกำหนดเดิม\n\n## Impact\nต้องตรวจ metadata\n"
-            );
-            let pending = self.project.join(".krypton/timeline/pending");
-            std::fs::create_dir_all(&pending).unwrap();
-            std::fs::write(pending.join(format!("{id}.md")), &markdown).unwrap();
-            markdown
-        }
-
-        fn resolve(&self, args: Value) -> (Value, Value) {
-            let mut notification = Value::Null;
-            let ack = timeline_pending_resolve(
-                &self.server,
-                &self.harness,
-                "Codex-test",
-                args,
-                |payload| notification = payload,
-            )
-            .unwrap();
-            (ack, notification)
-        }
-    }
-
-    impl Drop for TimelineMcpProject {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.root);
-        }
-    }
-
-    fn timeline_mcp_record_args(summary: &str) -> Value {
-        json!({
-            "topic_title": "นโยบาย Upload",
-            "summary": summary,
-            "made_by": "Product owner",
-            "evidence_kind": "user_statement",
-            "evidence_excerpt": "Uploads require metadata.",
-            "rationale": "ข้อกำหนดที่ต้องใช้ต่อ",
-            "impact": "ตรวจ metadata ก่อนส่ง",
-            "source_ref": "docs/policy.md"
-        })
-    }
-
-    #[test]
-    fn timeline_mcp_list_validates_modes_limits_and_types_before_reading() {
-        let fixture = TimelineMcpProject::new();
-        for args in [
-            json!({"event_id": "tl-example", "pending": true}),
-            json!({"event_id": "tl-example", "topic_id": "topic-example"}),
-            json!({"event_id": "tl-example", "query": "Upload"}),
-            json!({"pending": true, "topic_id": "topic-example"}),
-            json!({"pending": true, "query": ""}),
-            json!({"limit": 0}),
-            json!({"limit": -1}),
-            json!({"limit": 1.5}),
-            json!({"limit": 51}),
-            json!({"limit": "5"}),
-            json!({"limit": null}),
-            json!({"pending": true, "limit": 21}),
-            json!({"pending": "true"}),
-            json!({"event_id": ""}),
-            json!({"topic_id": 42}),
-            json!({"topic_id": null}),
-            json!({"query": null}),
-            json!({"extra": true}),
-        ] {
-            assert!(
-                timeline_list(&fixture.server, &fixture.harness, args.clone()).is_err(),
-                "{args}"
-            );
-        }
-        assert_eq!(fixture.list(json!({}))["total_topics"], 0);
-        assert_eq!(
-            fixture.list(json!({"pending": true, "limit": 20}))["remaining_pending"],
-            0
-        );
-        assert_eq!(
-            fixture.list(json!({"pending": false, "limit": 50}))["total_topics"],
-            0
-        );
-        assert!(!fixture.project.join(".krypton/timeline").exists());
-    }
-
-    #[test]
-    fn timeline_mcp_handlers_require_a_local_project() {
-        let server = HookServer::new();
-        let harness = server.create_harness_memory(None);
-        let mut notified = false;
-        for result in [
-            timeline_record(
-                &server,
-                &harness,
-                "Remote",
-                timeline_mcp_record_args("ข้อกำหนด"),
-            ),
-            timeline_list(&server, &harness, json!({})),
-            timeline_merge(
-                &server,
-                &harness,
-                "Remote",
-                json!({"undo": true, "rationale": "จัดกลุ่มผิด"}),
-            ),
-            timeline_pending_resolve(
-                &server,
-                &harness,
-                "Remote",
-                json!({"pending_id": "tl-legacy", "outcome": "discard", "rationale": "ไม่มีหลักฐาน"}),
-                |_| notified = true,
-            ),
-            timeline_conflict_list(&server, &harness, json!({})),
-            timeline_conflict_record(
-                &server,
-                &harness,
-                "Remote",
-                json!({"event_a": "tl-a", "event_b": "tl-b", "verdict": "confirmed", "rationale": "ขัดกัน"}),
-            ),
-            timeline_conflict_checked(
-                &server,
-                &harness,
-                "Remote",
-                json!({"topic_id": "topic-a", "event_ids": ["tl-a"]}),
-            ),
-        ] {
-            assert!(result
-                .unwrap_err()
-                .contains("without a local project workspace"));
-        }
-        assert!(!notified);
-    }
-
-    #[test]
-    fn timeline_mcp_record_round_trips_evidence_and_deduplicates_without_human_instruction() {
-        let fixture = TimelineMcpProject::new();
-        let args = timeline_mcp_record_args("ต้องส่ง metadata");
-        let first = fixture.record(args.clone());
-        let retry = fixture.record(args.clone());
-        assert_eq!(first["event_id"], retry["event_id"]);
-        assert_eq!(retry["disposition"], "existing");
-        assert!(first["conflict_check"].is_string());
-        let detail = fixture.list(json!({"event_id": first["event_id"]}));
-        assert_eq!(detail["event"]["evidenceKind"], "user_statement");
-        assert_eq!(detail["event"]["evidenceExcerpt"], args["evidence_excerpt"]);
-        assert_eq!(detail["event"]["recordedBy"], "Agent");
-        assert_eq!(detail["event"]["recorderLane"], "Codex-test");
-        assert_eq!(detail["event"]["madeBy"], "Product owner");
-        assert_eq!(detail["event"]["rationale"], args["rationale"]);
-        assert!(detail["event"].get("instructionExcerpt").is_none());
-        let mut decision = timeline_mcp_record_args("เลือกตรวจข้อมูลก่อนส่ง");
-        decision["topic_id"] = first["topic_id"].clone();
-        decision["topic_title"] = json!("Upload validation");
-        decision["evidence_kind"] = json!("agent_decision");
-        decision["made_by"] = json!("Untrusted payload actor");
-        let saved = fixture.record(decision);
-        assert_eq!(saved["topic_id"], first["topic_id"]);
-        assert_eq!(
-            fixture.list(json!({"event_id": saved["event_id"]}))["event"]["madeBy"],
-            "Codex-test"
-        );
-        let mut old = args.clone();
-        old["instruction_excerpt"] = json!("Please remember");
-        assert!(timeline_record(&fixture.server, &fixture.harness, "Codex-test", old).is_err());
-        let mut missing = args;
-        missing.as_object_mut().unwrap().remove("evidence_kind");
-        assert!(timeline_record(&fixture.server, &fixture.harness, "Codex-test", missing).is_err());
-        assert_eq!(fixture.list(json!({}))["total_topics"], 1);
-    }
-
-    #[test]
-    fn timeline_mcp_pending_outcomes_return_canonical_events_and_remaining_counts() {
-        let fixture = TimelineMcpProject::new();
-        let original = fixture.seed_pending("tl-legacy-record", "ต้องส่ง metadata");
-        fixture.seed_pending("tl-legacy-duplicate", "ข้อมูลเดิม");
-        fixture.seed_pending("tl-legacy-discard", "อ้างว่าทำเสร็จโดยไม่มีหลักฐาน");
-        let pending = fixture.list(json!({"pending": true, "limit": 1}));
-        assert_eq!(pending["candidates"].as_array().unwrap().len(), 1);
-        assert_eq!(pending["remaining_pending"], 3);
-        assert_eq!(pending["truncated"], true);
-        assert!(pending["continuation"].is_string());
-        assert_eq!(pending["candidates"][0]["suggestedByLane"], "Legacy-lane");
-        let request = json!({
-            "pending_id": "tl-legacy-record", "outcome": "record",
-            "rationale": "หลักฐานรองรับข้อกำหนด", "record": timeline_mcp_record_args("ต้องส่ง metadata")
-        });
-        let (saved, notification) = fixture.resolve(request.clone());
-        assert_eq!(saved["event_id"], "tl-legacy-record");
-        assert_eq!(
-            fixture.list(json!({"event_id": saved["event_id"]}))["event"]["suggestedByLane"],
-            "Legacy-lane"
-        );
-        assert_eq!(saved["remaining_pending"], 2);
-        assert!(saved["conflict_check"].is_string());
-        assert!(saved["path"].is_string());
-        assert!(saved["topic_id"].is_string());
-        assert_eq!(
-            notification,
-            json!({"harnessId": fixture.harness, "pendingCount": 2})
-        );
-        assert_eq!(fixture.resolve(request).0["event_id"], saved["event_id"]);
-        let receipt = std::fs::read_to_string(
-            fixture
-                .project
-                .join(saved["resolution_path"].as_str().unwrap()),
-        )
-        .unwrap();
-        let receipt: Value = serde_json::from_str(&receipt).unwrap();
-        assert_eq!(receipt["original_candidate"], original);
-        let (duplicate, _) = fixture.resolve(json!({
-            "pending_id": "tl-legacy-duplicate", "outcome": "duplicate",
-            "rationale": "ตรงกับ event ที่อ่านแล้ว", "event_id": saved["event_id"]
-        }));
-        assert_eq!(duplicate["event_id"], saved["event_id"]);
-        assert_eq!(duplicate["remaining_pending"], 1);
-        let (discard, notification) = fixture.resolve(json!({
-            "pending_id": "tl-legacy-discard", "outcome": "discard", "rationale": "ไม่มีผลตรวจพบรองรับ"
-        }));
-        assert_eq!(discard["remaining_pending"], 0);
-        assert!(discard.get("conflict_check").is_none());
-        assert!(discard.get("continuation").is_none());
-        assert_eq!(notification["pendingCount"], 0);
-        assert_eq!(
-            fixture.list(json!({"pending": true}))["remaining_pending"],
-            0
-        );
-        assert_eq!(
-            fixture.list(json!({"topic_id": saved["topic_id"]}))["events"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn timeline_mcp_invalid_resolution_preserves_pending_and_emits_nothing() {
-        let fixture = TimelineMcpProject::new();
-        fixture.seed_pending("tl-invalid-resolution", "ข้อกำหนดเดิม");
-        let mut notified = false;
-        for args in [
-            json!({"outcome": "discard", "rationale": "เหตุผล", "extra": true}),
-            json!({"outcome": "record", "rationale": "เหตุผล"}),
-            json!({"outcome": "duplicate", "rationale": "เหตุผล", "event_id": "tl-missing"}),
-            json!({"outcome": "discard", "rationale": "เหตุผล", "event_id": "tl-missing"}),
-            json!({"outcome": "discard", "rationale": ""}),
-            json!({"outcome": "confirm", "rationale": "เหตุผล"}),
-        ] {
-            let mut args = args;
-            args["pending_id"] = json!("tl-invalid-resolution");
-            assert!(timeline_pending_resolve(
-                &fixture.server,
-                &fixture.harness,
-                "Codex-test",
-                args,
-                |_| notified = true,
-            )
-            .is_err());
-        }
-        assert!(!notified);
-        assert_eq!(
-            fixture.list(json!({"pending": true}))["remaining_pending"],
-            1
-        );
-    }
-
-    #[test]
-    fn timeline_mcp_merge_and_undo_keep_event_bytes_and_lane_rationale() {
-        let fixture = TimelineMcpProject::new();
-        let target = fixture.record(timeline_mcp_record_args("ต้องส่ง metadata"));
-        let mut other = timeline_mcp_record_args("ตรวจ metadata ก่อนส่ง");
-        other["topic_title"] = json!("Upload validation");
-        let source = fixture.record(other);
-        assert_ne!(source["topic_id"], target["topic_id"]);
-        let event_path = fixture.project.join(source["path"].as_str().unwrap());
-        let original = std::fs::read(&event_path).unwrap();
-        for args in [
-            json!({"from": source["topic_id"], "into": target["topic_id"]}),
-            json!({"undo": true, "rationale": "เหตุผล", "from": ""}),
-            json!({"undo": true, "rationale": "เหตุผล", "from": null}),
-            json!({"undo": true, "rationale": "เหตุผล", "instruction_excerpt": "human quote"}),
-        ] {
-            assert!(timeline_merge(&fixture.server, &fixture.harness, "Codex-test", args).is_err());
-        }
-        let merged = timeline_merge(&fixture.server, &fixture.harness, "Grouping-lane", json!({
-            "from": source["topic_id"], "into": target["topic_id"], "rationale": "หัวข้อเดียวกันจากหลักฐาน"
-        })).unwrap();
-        assert_eq!(merged["moved_events"], 1);
-        let manifest_path = fixture
-            .project
-            .join(merged["backup_path"].as_str().unwrap())
-            .join("manifest.json");
-        let read_manifest = || -> Value {
-            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap()
-        };
-        assert_eq!(read_manifest()["merged_by_lane"], "Grouping-lane");
-        assert_eq!(read_manifest()["rationale"], "หัวข้อเดียวกันจากหลักฐาน");
-        assert!(read_manifest().get("instruction_excerpt").is_none());
-        assert_eq!(
-            fixture.list(json!({"event_id": source["event_id"]}))["event"]["topicId"],
-            target["topic_id"]
-        );
-        let undone = timeline_merge(
-            &fixture.server,
-            &fixture.harness,
-            "Undo-lane",
-            json!({
-                "undo": true, "rationale": "คืนกลุ่มเดิมเพื่อตรวจประวัติ"
-            }),
-        )
-        .unwrap();
-        assert_eq!(undone["restored_events"], 1);
-        assert_eq!(std::fs::read(&event_path).unwrap(), original);
-        assert_eq!(read_manifest()["undone_by_lane"], "Undo-lane");
-        assert_eq!(read_manifest()["undo_rationale"], "คืนกลุ่มเดิมเพื่อตรวจประวัติ");
-    }
-
-    #[test]
-    fn timeline_mcp_disabled_intake_still_resolves_legacy_and_counts_malformed_pending() {
-        let fixture = TimelineMcpProject::new();
-        fixture.seed_pending("tl-legacy-disabled", "ข้อกำหนดเดิม");
-        std::fs::write(
-            fixture
-                .project
-                .join(".krypton/timeline/pending/tl-malformed.md"),
-            "not frontmatter",
-        )
-        .unwrap();
-        crate::timeline::set_enabled_project(&fixture.project, false).unwrap();
-        assert!(timeline_record(
-            &fixture.server,
-            &fixture.harness,
-            "Codex-test",
-            timeline_mcp_record_args("ข้อกำหนดใหม่")
-        )
-        .is_err());
-        let (saved, notification) = fixture.resolve(json!({
-            "pending_id": "tl-legacy-disabled", "outcome": "record", "rationale": "หลักฐานเดิมครบ",
-            "record": timeline_mcp_record_args("ข้อกำหนดเดิม")
-        }));
-        assert_eq!(saved["remaining_pending"], 1);
-        assert_eq!(notification["pendingCount"], 1);
-        let listing = fixture.list(json!({"pending": true}));
-        assert_eq!(listing["remaining_pending"], 1);
-        assert!(listing["candidates"].as_array().unwrap().is_empty());
-        assert!(!listing["diagnostics"].as_array().unwrap().is_empty());
-        assert!(listing["continuation"].is_string());
-    }
-
-    #[test]
-    fn disabled_lessons_hide_only_the_lesson_tools() {
-        let names = |tools: Value| -> Vec<String> {
-            tools
-                .as_array()
-                .expect("tools array")
-                .iter()
-                .filter_map(|tool| tool.get("name").and_then(Value::as_str).map(String::from))
-                .collect()
-        };
-        let all = names(bus_tool_descriptors());
-        let enabled = names(without_disabled_lesson_tools(bus_tool_descriptors(), true));
-        let disabled = names(without_disabled_lesson_tools(bus_tool_descriptors(), false));
-        assert_eq!(enabled, all);
-        assert!(all.iter().any(|n| n == "lesson_record"));
-        assert!(all.iter().any(|n| n == "lesson_retire"));
-        assert!(!disabled.iter().any(|n| is_lesson_tool(n)));
-        assert_eq!(disabled.len(), all.len() - 2);
-    }
-
-    #[test]
-    fn lessons_dir_follows_the_test_override() {
-        let dir = std::env::temp_dir().join(format!("krypton-lessons-dir-{}", rand_suffix()));
-        let server = HookServer::with_memory_dir(dir.clone());
-        assert_eq!(server.lessons_dir(), Some(dir.join("lessons")));
-    }
-
-    #[test]
-    fn the_pressure_notice_reports_the_live_count_against_the_cap() {
-        let notice = lesson_pressure_notice(crate::lessons::PRESSURE_WATERMARK + 3);
-        assert!(
-            notice.contains(&format!(
-                "{}/{}",
-                crate::lessons::PRESSURE_WATERMARK + 3,
-                crate::lessons::MAX_ACTIVE_LESSONS
-            )),
-            "{notice}"
-        );
-        assert!(notice.contains("lesson_record"));
-        assert!(notice.contains("lesson_retire"));
     }
 
     #[test]
@@ -11451,8 +9927,6 @@ mod tests {
             "peer_send",
             "attention_flag",
             "mark_review_priority",
-            "lesson_record",
-            "lesson_retire",
         ] {
             assert!(names.contains(&safe), "{safe} should remain available");
         }
@@ -11461,13 +9935,6 @@ mod tests {
             "review_new",
             "issue_progress",
             "ticket_note",
-            "timeline_pending_resolve",
-            "timeline_record",
-            "timeline_list",
-            "timeline_merge",
-            "timeline_conflict_list",
-            "timeline_conflict_record",
-            "timeline_conflict_checked",
         ] {
             assert!(
                 !names.contains(&project_backed),
@@ -11645,11 +10112,14 @@ mod tests {
         match server.lookup_feedback_token(&token) {
             FeedbackLookup::Found(info) => {
                 assert_eq!(info.artifact_id, id);
-                assert_eq!(info.lane_label, "Claude-1");
                 assert!(!info.registered);
             }
             _ => panic!("token should resolve while pending"),
         }
+        assert_eq!(
+            server.feedback_tokens.lock().unwrap()[&token].lane_label,
+            "Claude-1"
+        );
 
         // register flips registered=true.
         server.artifact_register("hm-9", "Claude-1", &id).unwrap();
@@ -11713,7 +10183,7 @@ mod tests {
 
     #[test]
     fn artifact_routes_do_not_conflict() {
-        // axum/matchit panics at `.route()` time on a path conflict. The three
+        // axum/matchit panics at `.route()` time on a path conflict. The two
         // spec-149 artifact routes share the `/artifact/...` prefix with the MCP
         // route's neighbour space; build the same router with trivial handlers to
         // prove the patterns register together without a conflict panic.
@@ -11740,8 +10210,6 @@ mod tests {
             .route("/harness-gallery", get(ok))
             .route("/harness-gallery/theme.json", get(ok))
             .route("/artifacts", get(ok))
-            .route("/timeline", get(ok))
-            .route("/timeline.json", get(ok))
             .route("/commands", get(ok))
             .route("/commands.json", get(ok))
             .route("/tools", get(ok))
@@ -11778,17 +10246,85 @@ mod tests {
             .route("/review", get(ok))
             .route("/review-asset", get(ok))
             .route("/doc-state", get(ok))
-            .route("/doc-feedback", post(ok))
             .route("/doc-artifact", post(ok))
             .route("/artifact/{token}", get(ok))
             .route("/artifact/state/{token}", get(ok))
-            .route("/artifact/feedback/{token}", post(ok))
             // Spec 329: the e2e explorer router is merged in `start()`; a
             // conflict would panic here too.
             .merge(crate::e2e_web::router(
                 Arc::new(crate::e2e_web::E2eWebSessions::default()),
                 Arc::new(crate::e2e::E2eState::default()),
             ));
+    }
+
+    #[test]
+    fn scaffold_carries_reload_script_but_no_inspect_picker() {
+        // Spec 418: new artifacts get the live-reload poll and nothing that
+        // picks, pins or POSTs comments.
+        let reload = artifact_reload_script();
+        assert!(reload.starts_with("<script>") && reload.ends_with("</script>"));
+        assert!(reload.contains("/artifact/state/"));
+        assert!(!ARTIFACT_SCAFFOLD.contains(LEGACY_OVERLAY_MARKER));
+        for gone in [
+            "elementFromPoint",
+            "kfb-",
+            "/artifact/feedback/",
+            "sessionStorage",
+        ] {
+            assert!(
+                !ARTIFACT_SCAFFOLD.contains(gone),
+                "scaffold still has {gone}"
+            );
+        }
+        assert!(matches!(
+            strip_legacy_artifact_overlay(ARTIFACT_SCAFFOLD),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn legacy_artifact_overlay_is_swapped_for_the_reload_script() {
+        // Spec 418: an artifact minted before the removal keeps spec 149's
+        // picker on disk; the served page gets the reload script instead.
+        let html = "<html><body><main data-artifact-content><p>hi</p></main>\n\
+            <script>\n  window.__KRYPTON_FEEDBACK__ = { token: \"abc\", url: \"x\" };\n</script>\n\
+            <script>\n  // spec 149 — artifact inline feedback overlay (crit-style). A mini element\n\
+              (function () { var ROOT = '<div id=\"kfb-pill\"></div>'; \
+              document.elementFromPoint(0, 0); fetch('/artifact/feedback/abc'); })();\n\
+            </script>\n<script>var lane = 1;</script>\n</body></html>";
+        let served = strip_legacy_artifact_overlay(html);
+        let std::borrow::Cow::Owned(served) = served else {
+            panic!("legacy overlay was not swapped");
+        };
+        assert!(served.contains(ARTIFACT_RELOAD_MARKER));
+        assert!(!served.contains(LEGACY_OVERLAY_MARKER));
+        assert!(!served.contains("kfb-pill"));
+        assert!(!served.contains("elementFromPoint"));
+        assert!(!served.contains("/artifact/feedback/"));
+        // Everything outside the overlay block survives, in order.
+        assert!(served.contains("<main data-artifact-content><p>hi</p></main>"));
+        assert!(served.contains("window.__KRYPTON_FEEDBACK__ = { token: \"abc\""));
+        assert!(served.contains("<script>var lane = 1;</script>"));
+        assert!(
+            served.find("__KRYPTON_FEEDBACK__ = {").unwrap()
+                < served.find(ARTIFACT_RELOAD_MARKER).unwrap()
+        );
+    }
+
+    #[test]
+    fn legacy_marker_outside_a_script_is_left_alone() {
+        // A marker that is page text (or whose block lost its opening tag) must
+        // not make the swap cut across unrelated markup.
+        let html = "<script>var a = 1;</script>\n<p>spec 149 — artifact inline feedback overlay</p>\n<script>var b = 2;</script>";
+        assert!(matches!(
+            strip_legacy_artifact_overlay(html),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let unclosed = "<script>\n// spec 149 — artifact inline feedback overlay\nvar c = 3;";
+        assert!(matches!(
+            strip_legacy_artifact_overlay(unclosed),
+            std::borrow::Cow::Borrowed(_)
+        ));
     }
 
     #[test]
@@ -12389,14 +10925,16 @@ mod tests {
         assert_eq!(rows[0]["state"], "live");
 
         // The baked token (parsed from the file, not re-minted) resolves and is
-        // re-homed to the live harness so feedback routes to its lanes.
+        // re-homed to the live harness.
         match s2.lookup_feedback_token(&token) {
-            FeedbackLookup::Found(info) => {
-                assert_eq!(info.harness_id, "hm-99");
-                assert_eq!(info.lane_label, "Claude-1");
-                assert_eq!(info.artifact_id, id);
-            }
+            FeedbackLookup::Found(info) => assert_eq!(info.artifact_id, id),
             _ => panic!("expected the rehydrated token to resolve to Found"),
+        }
+        {
+            let tokens = s2.feedback_tokens.lock().unwrap();
+            let owner = tokens.get(&token).expect("rehydrated token entry");
+            assert_eq!(owner.harness_id, "hm-99");
+            assert_eq!(owner.lane_label, "Claude-1");
         }
 
         // The frontend replay endpoint surfaces the same row, registered.

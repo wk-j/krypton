@@ -3,6 +3,7 @@
 > Status: accepted
 > Date: 2026-12-06
 > Amends: ADR-0033
+> Amended by [ADR-0038](./0038-harness-web-may-read-retained-transcript-images.md): retained raster bytes may be read through bounded authenticated operations; desktop image objects and local image paths remain excluded.
 
 ## Context
 
@@ -28,7 +29,7 @@ desktop webview runs with `"csp": null`.
    - `src/web/` itself still never uses `dangerouslySetInnerHTML`.
 3. **Two read-only operations join `WEB_OPERATIONS`:**
    - **`lane.items`:** transcript items through an explicit field allowlist. There
-     are no images, no local paths, no cached HTML and no GenUI. Artifact writes
+     are no desktop image objects, no local image paths, no cached HTML and no GenUI. Artifact writes
      stay redacted.
    - **`app.theme`:** the resolved theme and font.
 
@@ -36,10 +37,10 @@ desktop webview runs with `"csp": null`.
 the tool output that `lane.tool_detail` already exposed, now for the whole visible
 window instead of one call at a time. `app.theme` is colours and a font name.
 
-**Defence in depth on the web origin.** The CSP is unchanged:
+**Defence in depth on the web origin.** The CSP retains the original boundaries, with ADR-0038's image-only Blob exception:
 - `script-src 'self'` stops inline handlers and `javascript:` URLs, even if the
   sanitiser misses something.
-- `img-src 'self' data:` blocks remote images, so there are no tracking pixels.
+- `img-src 'self' data: blob:` blocks remote images, so there are no tracking pixels; ADR-0038 adds `blob:` for browser-owned raster previews only.
 - `object-src`, `base-uri` and `form-action` are all `'none'`.
 
 ## Considered Options
@@ -74,7 +75,6 @@ Applies to: `src/acp/harness-markdown.ts`, `src/acp/components/**`,
 - `projectItem()` builds the wire item field by field and never spreads the
   source item. A test fails when `HarnessTranscriptItem` gains a field that is
   neither projected nor listed as excluded.
-- Web rows mount with `resolveLocalImages: false`. Image bytes and local paths
-  never cross the wire.
+- Web rows mount with `resolveLocalImages: false`. Local image paths and desktop Blob URLs never cross the image transport. ADR-0038 permits path-free descriptors and bounded retained-raster chunks.
 - ADR-0033's other rails stand: link allowlist, confirmations, and the excluded
   operations.

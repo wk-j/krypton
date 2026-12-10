@@ -1,7 +1,8 @@
 # ADR-0024 — Lessons are global rules the harness holds and injects into every lane
 
-> Status: Accepted
+> Status: Retired (superseded by [spec 416](../0416-remove-timeline-and-lessons.md))
 > Date: 2026-10-14
+> Retired: 2026-12-10
 > Spec: `docs/0298-global-lane-lessons.md`
 
 ## Context

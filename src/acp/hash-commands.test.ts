@@ -116,7 +116,9 @@ describe('buildCommandManifest', () => {
     const names = HASH_COMMANDS.map((c) => c.name);
     expect(names).toContain('docs');
     expect(names).toContain('panels');
-    expect(names).toContain('timeline');
+    expect(names).not.toContain('timeline');
+    expect(names).not.toContain('lesson');
+    expect(names).not.toContain('lessons');
     expect(names).toContain('termctrl');
     expect(names).toContain('hurl');
     expect(names).toContain('dispatch-github-issue');

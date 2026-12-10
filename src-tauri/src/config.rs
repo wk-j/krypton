@@ -899,9 +899,6 @@ pub struct AcpHarnessConfig {
     /// spec 285: ghost-text word completion in the harness composer. Prompts are
     /// logged to the shared prompt history regardless of this flag.
     pub word_autocomplete: bool,
-    /// spec 298: global lane lessons — policy block, `lesson_*` tools, and
-    /// correction nudges. Off leaves the lesson files untouched.
-    pub lessons: bool,
     /// Optional SSH targets for remote ACP Harnesses. Connection/auth details
     /// stay in the user's OpenSSH config; Krypton stores only the alias and
     /// absolute remote project directory.
@@ -1103,7 +1100,6 @@ impl Default for AcpHarnessConfig {
             composer_bloom_ms: 320,
             composer_bloom_trail: 5,
             word_autocomplete: true,
-            lessons: true,
             remote_profiles: Vec::new(),
             lane_models: HashMap::new(),
             assist: AcpHarnessAssistConfig::default(),
@@ -1413,6 +1409,19 @@ min_confidence = 0.65
         let serialized = toml::to_string(&cfg).unwrap();
         assert!(!serialized.contains("[typesafe"));
         assert!(!serialized.contains("LEGACY_TYPESAFE_KEY"));
+    }
+
+    #[test]
+    fn legacy_acp_harness_lessons_key_is_silently_ignored() {
+        let cfg: KryptonConfig = toml::from_str(
+            r#"
+[acp_harness]
+lessons = false
+"#,
+        )
+        .unwrap();
+        let serialized = toml::to_string(&cfg).unwrap();
+        assert!(!serialized.contains("lessons"));
     }
 
     #[test]

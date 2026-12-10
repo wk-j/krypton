@@ -57,8 +57,12 @@ Listed by spec number. Older specs remain in this directory.
 | 412 | [Harness Web Desktop Transcript](./0412-harness-web-desktop-transcript.md) |
 | 413 | [Harness Web Questions](./0413-harness-web-questions.md) |
 | 414 | [Harness Web Console Style](./0414-harness-web-console-style.md) |
+| 415 | [Harness Web Images & File Attachments](./0415-harness-web-attachments.md) |
+| 416 | [Remove Timeline & Global Lessons](./0416-remove-timeline-and-lessons.md) |
+| 417 | [Harness Web Transcript Images](./0417-harness-web-transcript-images.md) |
+| 418 | [Remove the HTML Inspect Picker](./0418-remove-html-inspect-picker.md) |
 
-## ADRs (36)
+## ADRs (38)
 
 | # | Decision |
 |---|----------|
@@ -85,7 +89,7 @@ Listed by spec number. Older specs remain in this directory.
 | 21 | [Review-till-pass rounds are harness-sequenced; plain `#review` stays agent-orchestrated](./adr/0021-review-loop-rounds-are-harness-sequenced.md) |
 | 22 | [Handoffs are the one resource Krypton pulls from Xenon, and only on a human command](./adr/0022-handoffs-are-the-one-resource-pulled-from-xenon.md) |
 | 23 | [A handoff belongs to a work thread, not a lane](./adr/0023-a-handoff-belongs-to-a-work-thread-not-a-lane.md) |
-| 24 | [Lessons are global rules the harness holds and injects into every lane](./adr/0024-lessons-are-global-harness-held-rules.md) |
+| 24 | [Lessons are global rules the harness holds and injects into every lane](./adr/0024-lessons-are-global-harness-held-rules.md) *(retired, spec 416)* |
 | 25 | [The Rails verifier is a harness-owned background checker, separate from attention triage](./adr/0025-rails-verifier-is-a-harness-owned-background-checker.md) |
 | 26 | [The loopback app shell holds a session capability in localStorage](./adr/0026-loopback-app-session-capability-in-local-storage.md) |
 | 27 | [No surface marks state with a left-edge accent rail](./adr/0027-no-left-edge-accent-rails.md) |
@@ -98,6 +102,8 @@ Listed by spec number. Older specs remain in this directory.
 | 34 | [Harness Web renders the desktop transcript rows](./adr/0034-harness-web-renders-the-desktop-transcript-rows.md) |
 | 35 | [Harness Web may answer agent questions](./adr/0035-harness-web-may-answer-agent-questions.md) |
 | 36 | [Harness Web follows Krypton Console, not the loopback kit](./adr/0036-harness-web-follows-krypton-console.md) |
+| 37 | [Harness Web may send images and file attachments](./adr/0037-harness-web-may-send-images-and-attachments.md) |
+| 38 | [Harness Web may read retained transcript images](./adr/0038-harness-web-may-read-retained-transcript-images.md) |
 
 ## Also
 

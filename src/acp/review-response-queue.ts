@@ -2,7 +2,7 @@
 //
 // A per-lane queue of Review Board responses, drained into a system turn on the
 // lane's next idle transition. Third instance of the same drain-on-`lane:status`
-// primitive as spec 149's ArtifactFeedbackQueue and spec 158's DiffReviewQueue
+// primitive as spec 174's DocArtifactRequestQueue and spec 158's DiffReviewQueue
 // (human→lane review, not lane↔lane mail) — deliberately NOT the peer LaneInbox.
 // Unifying the three is a follow-up refactor, explicitly out of scope here.
 //

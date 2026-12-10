@@ -3,7 +3,7 @@
 > Status: Implemented
 > Date: 2026-12-06
 > Milestone: M-ACP — Harness convergence
-> Extended by: [spec 411](./0411-harness-web-v2.md) (markdown, permissions, tool detail, lane controls; ADR-0033), [spec 412](./0412-harness-web-desktop-transcript.md) (the transcript drawn by the desktop row components; ADR-0034), [spec 414](./0414-harness-web-console-style.md) (the whole page dressed in the desktop harness parts, no loopback-kit styling; ADR-0036)
+> Extended by: [spec 411](./0411-harness-web-v2.md) (markdown, permissions, tool detail, lane controls; ADR-0033), [spec 412](./0412-harness-web-desktop-transcript.md) (the transcript drawn by the desktop row components; ADR-0034), [spec 414](./0414-harness-web-console-style.md) (the whole page dressed in the desktop harness parts, no loopback-kit styling; ADR-0036), [spec 415](./0415-harness-web-attachments.md) (images and file attachments; ADR-0037)
 
 ## Problem
 

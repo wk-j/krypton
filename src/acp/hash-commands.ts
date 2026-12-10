@@ -28,12 +28,10 @@ import {
   postGithubCommentPrompt,
   renderActiveTicketPin,
   tagGithubIssuePrompt,
-  timelineTracePrompt,
   tldrawDrawPrompt,
   genUiPrompt,
   wikiIngestPrompt,
   wikiRecallPrompt,
-  lessonDistillPrompt,
 } from './harness-prompts';
 import { pollyRequestPrompt } from './polly';
 import { debbyRequestPrompt } from './debby';
@@ -92,15 +90,10 @@ export const HASH_COMMANDS: readonly HashCommand[] = [
   },
   { name: 'reviews', args: '', description: 'browse every Review Board ever composed, in a browser (read-only)' },
   {
-    name: 'timeline',
-    args: '[open [<topic>] | trace <topic> | conflicts [<topic>] | auto [on|off] | <topic>]',
-    description: 'เปิดดูหรือไล่ประวัติ ตรวจข้อขัดกัน และเลือกให้บันทึกอัตโนมัติหรือเฉพาะเมื่อสั่งของ project ในเครื่อง',
-  },
-  {
     name: 'push',
     args: '[--force] [<kind> [<slug>]]',
     description:
-      'publish resources (review, analysis, artifact, doc, attention, daily, timeline, handoff) to the Xenon server; `handoff [<id>]` publishes handoffs or one by id',
+      'publish resources (review, analysis, artifact, doc, attention, daily, handoff) to the Xenon server; `handoff [<id>]` publishes handoffs or one by id',
   },
   {
     name: 'usage',
@@ -116,9 +109,9 @@ export const HASH_COMMANDS: readonly HashCommand[] = [
   },
   {
     name: 'xenon',
-    args: '[status | timeline [<topic>] | token <token> | token clear]',
+    args: '[status | token <token> | token clear]',
     description:
-      "open this project's page or timeline on the Xenon server, show push status, or store the API token",
+      "open this project's page on the Xenon server, show push status, or store the API token",
   },
   { name: 'termctrl', args: '', description: 'open the read-only Terminal Control monitor in a browser' },
   { name: 'profiler', args: '', description: 'open the ACP wire profiler in a browser (turns on meta capture if off)' },
@@ -136,12 +129,6 @@ export const HASH_COMMANDS: readonly HashCommand[] = [
   { name: 'wiki', args: '[<hint>]', description: 'ingest this conversation into the repo wiki' },
   { name: 'learn', args: '<sha>', description: 'explain a commit as a stored learning note' },
   { name: 'recall', args: '<question>', description: 'answer a question from the repo wiki' },
-  {
-    name: 'lesson',
-    args: '[<hint>]',
-    description: "distill this session's corrections into global lessons every lane follows",
-  },
-  { name: 'lessons', args: '', description: 'open the global lessons index in the Markdown Viewer' },
   { name: 'draw', args: '<request>', description: 'draw in an open tldraw Offline canvas (focused or named)' },
   { name: 'ui', args: '<request>', description: 'ask for an interactive UI card in this conversation' },
   {
@@ -300,11 +287,6 @@ export function commandMeta(): Record<string, CommandMeta> {
     analyses: { category: 'surface', badges: [] },
     trail: { category: 'surface', badges: [] },
     reviews: { category: 'surface', badges: [] },
-    timeline: {
-      category: 'surface',
-      badges: [],
-      prompt: timelineTracePrompt('<topic>'),
-    },
     push: { category: 'surface', badges: [] },
     usage: { category: 'surface', badges: [] },
     daily: {
@@ -385,14 +367,6 @@ export function commandMeta(): Record<string, CommandMeta> {
       badges: ['agent'],
       prompt: wikiRecallPrompt('<question>'),
     },
-    lesson: {
-      category: 'agent',
-      badges: ['workflow'],
-      anatomy: 'scan session corrections → update or record global lessons → retire wrong ones → every lane reads them',
-      lanes: 'same lane',
-      prompt: lessonDistillPrompt('<hint>'),
-    },
-    lessons: { category: 'surface', badges: [] },
     draw: {
       category: 'agent',
       badges: ['workflow'],

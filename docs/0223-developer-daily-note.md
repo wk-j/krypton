@@ -235,7 +235,7 @@ and one row per rendered note, newest day first. Rows link to
 `/doc?harness=<id>&path=.krypton/journal/<date>.md` — the **existing** docs
 reader, which already validates any `.md` under a harness working directory.
 There is no journal reader, so notes inherit markdown rendering, the spec-172
-live reload, inline feedback, and the spec-174 artifact export without any of it
+live reload and the spec-174 artifact export (the inline feedback it also inherited was removed by spec 418) without any of it
 being reimplemented.
 
 `collect_journal_notes` is a plain `read_dir` of one flat directory, not the

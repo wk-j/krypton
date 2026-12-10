@@ -1,9 +1,9 @@
 // Krypton — Diff Review Queue (spec 158).
 //
 // A per-lane queue of diff-review batches, drained into a system turn on the
-// lane's next idle transition. Sibling to spec 149's ArtifactFeedbackQueue:
+// lane's next idle transition. Sibling to spec 174's DocArtifactRequestQueue:
 // same drain-on-`lane:status` primitive (human→lane review, not lane↔lane mail),
-// different surface (working diff vs HTML artifact). Deliberately NOT the peer
+// different surface (working diff vs docs browser). Deliberately NOT the peer
 // `LaneInbox`.
 
 import type { DiffReviewComment, DiffReviewEnvelope, HarnessLaneStatus, LaneBusEvent } from './types';

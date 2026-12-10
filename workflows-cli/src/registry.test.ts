@@ -27,7 +27,6 @@ function argsFor(name: string): string[] {
     case 'wiki': return [userText];
     case 'recall': return [userText];
     case 'learn': return ['abcdef123', '--repo', 'sample', '--output', 'notes/path with spaces.md'];
-    case 'timeline': return ['trace', userText];
     case 'handoff': return ['--output', 'notes/handoff.md'];
     case 'resume': return ['--handoff-file', handoff];
     case 'daily': return ['2026-11-30', '--evidence-file', evidence];
@@ -49,7 +48,7 @@ describe('portable workflow instructions', () => {
   });
 
   it('leaves user-supplied composition tokens inert and JSON-quotes free text', async (): Promise<void> => {
-    for (const name of ['wiki', 'recall', 'timeline', 'resume', 'daily', 'create-github-issue', 'tag-github-issue', 'attach-issue-artifact']) {
+    for (const name of ['wiki', 'recall', 'resume', 'daily', 'create-github-issue', 'tag-github-issue', 'attach-issue-artifact']) {
       const prompt = await renderWorkflow(findWorkflow(name), argsFor(name));
       expect(prompt).toContain(JSON.stringify(userText));
       expect(prompt).toContain('{{#cancel}}');
@@ -92,7 +91,7 @@ describe('portable workflow instructions', () => {
     ['wiki', ['one', 'two']], ['wiki', ['--output', 'x']], ['learn', ['main']],
     ['learn', ['abcdef1', '--repo', 'repo']], ['handoff', ['--output', '']],
     ['handoff', ['--output', 'a', '--output', 'b']], ['daily', ['2026-02-30']],
-    ['timeline', ['conflicts', 'topic']], ['fix-github-issue', []],
+    ['fix-github-issue', []],
   ] as [string, string[]][])('rejects invalid %s arguments %j', async (name, args): Promise<void> => {
     await expect(renderWorkflow(findWorkflow(name), args)).rejects.toThrow();
   });

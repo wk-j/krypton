@@ -7,7 +7,6 @@ export type SurfaceId =
   | 'gallery'
   | 'docs'
   | 'journal'
-  | 'timeline'
   | 'analyses'
   | 'trail'
   | 'reviews'
@@ -152,15 +151,6 @@ export const SURFACES: readonly SurfaceDef[] = [
     scope: 'project',
     access: 'open',
     href: harnessHref('/journal'),
-  },
-  {
-    id: 'timeline',
-    title: 'Timeline',
-    summary: 'Requirements, decisions and outcomes over time',
-    group: 'project',
-    scope: 'project',
-    access: 'open',
-    href: harnessHref('/timeline'),
   },
   {
     id: 'analyses',

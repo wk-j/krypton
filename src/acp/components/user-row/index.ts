@@ -12,13 +12,63 @@
 // the row base's `acp-harness__msg-label`, so their rules stay with that
 // block's owner and this directory ships no stylesheet.
 
+import './user-row.css';
+
+import { Component } from '../../../ui/component';
+import { el } from '../../../ui/dom';
+import { formatImageBytes } from '../../harness-images';
+import type { HarnessTranscriptItem, PromptAttachmentSummary } from '../../harness-view-types';
 import { TranscriptRow, type RowProps } from '../transcript-row';
 import type { ComponentDef } from '../types';
+
+function visibleAttachments(item: HarnessTranscriptItem): readonly PromptAttachmentSummary[] {
+  const list = item.attachments;
+  if (!list || list.length === 0) return [];
+  const hasDesktopImages = (item.images?.length ?? 0) > 0;
+  return hasDesktopImages ? list.filter((att) => att.kind !== 'image') : list;
+}
+
+function attachmentsSignature(item: HarnessTranscriptItem): string {
+  const list = visibleAttachments(item);
+  if (list.length === 0) return '';
+  return list.map((att) => `${att.kind}:${att.name}:${att.mimeType}:${att.bytes}`).join('|');
+}
+
+class AttachmentChips extends Component<HarnessTranscriptItem> {
+  constructor() {
+    super(el('div', { class: 'acp-harness__user-attachments' }));
+  }
+
+  protected readDeps(item: HarnessTranscriptItem): readonly unknown[] {
+    return [attachmentsSignature(item)];
+  }
+
+  protected syncClasses(): void {
+    this.el.className = 'acp-harness__user-attachments';
+  }
+
+  protected paint(item: HarnessTranscriptItem): void {
+    const chips = visibleAttachments(item).map((att) => {
+      const size = att.bytes > 0 ? ` · ${formatImageBytes(att.bytes)}` : '';
+      return el(
+        'span',
+        { class: 'acp-harness__user-attachment', title: `${att.name} (${att.mimeType})` },
+        el('span', {
+          class: 'acp-harness__user-attachment-kind',
+          text: att.kind === 'image' ? 'img' : 'file',
+        }),
+        el('span', { class: 'acp-harness__user-attachment-name', text: `${att.name}${size}` }),
+      );
+    });
+    this.el.replaceChildren(...chips);
+  }
+}
 
 export class UserRow extends TranscriptRow {
   private current: RowProps;
   /** The live plain-text node; `appendData` grows it, the seal keeps it. */
   private textNode: Text | null = null;
+  private readonly attachments = new AttachmentChips();
 
   constructor(props: RowProps) {
     super(props, props.streaming);
@@ -28,11 +78,13 @@ export class UserRow extends TranscriptRow {
   update(next: RowProps): void {
     this.current = next;
     super.update(next);
+    this.syncAttachments(next.item);
   }
 
   seal(next: RowProps): void {
     this.current = next;
     super.seal(next);
+    this.syncAttachments(next.item);
   }
 
   /**
@@ -74,7 +126,7 @@ export class UserRow extends TranscriptRow {
   protected bodyDeps(next: RowProps): readonly unknown[] {
     // Live text arrives through appendChunk(); depending on it here would
     // rebuild the row on every delta.
-    return this.isLive ? ['live'] : [next.item.text];
+    return [this.isLive ? 'live' : next.item.text];
   }
 
   protected paintBody(body: HTMLElement, next: RowProps): void {
@@ -86,6 +138,15 @@ export class UserRow extends TranscriptRow {
     }
     this.textNode = document.createTextNode(next.item.text);
     body.replaceChildren(this.textNode);
+  }
+
+  private syncAttachments(item: HarnessTranscriptItem): void {
+    this.attachments.update(item);
+    if (!this.attachments.el.hasChildNodes()) {
+      this.attachments.el.remove();
+    } else if (this.attachments.el.parentNode !== this.el) {
+      this.body.after(this.attachments.el);
+    }
   }
 
   protected appendChunk(next: RowProps): void {
@@ -124,7 +185,12 @@ export class UserRow extends TranscriptRow {
   protected onDispose(): void {
     super.onDispose();
     this.textNode = null;
+    this.attachments.el.remove();
+    this.attachments.dispose();
   }
 }
 
-export const def: ComponentDef = { id: 'user-row', blocks: [] };
+export const def: ComponentDef = {
+  id: 'user-row',
+  blocks: ['acp-harness__user-attachments', 'acp-harness__user-attachment'],
+};

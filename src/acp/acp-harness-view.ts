@@ -23,7 +23,6 @@ import {
 } from './harness-dictation-controller';
 import { HarnessLiveVoiceController } from './harness-live-voice-controller';
 import { DEFAULT_LIVE_VOICE, type LiveDelivery } from './live-voice';
-import { HarnessTimelineController } from './harness-timeline-controller';
 import { HarnessE2eController } from './harness-e2e-controller';
 import { HarnessTicketController } from './harness-ticket-controller';
 import { HarnessRailsController } from './harness-rails-controller';
@@ -60,7 +59,6 @@ import type {
   HarnessSteerHost,
   HarnessTicketHost,
   HarnessRailsHost,
-  HarnessTimelineHost,
   ReviewSubjectResult,
 } from './harness-view-host';
 import { HARNESS_REGION_ORDER } from './harness-view-host';
@@ -174,11 +172,7 @@ import type {
   ContentBlock,
   HarnessLaneStatus,
   HarnessMcpLaneStats,
-  ArtifactComment,
-  ArtifactFeedbackEnvelope,
   DocArtifactRequestEnvelope,
-  DocComment,
-  DocFeedbackEnvelope,
   HandoffEntry,
   HarnessMemorySession,
   EffortOption,
@@ -200,7 +194,7 @@ import { LaneBus } from './lane-bus';
 import { AttentionTriageStore } from './attention-triage';
 import { ReviewQualityStore } from './review-quality';
 import { ReviewPriorityStore } from './review-priority-store';
-import { ArtifactFeedbackQueue, DocArtifactRequestQueue, DocFeedbackQueue } from './artifact-feedback';
+import { DocArtifactRequestQueue } from './artifact-feedback';
 import { DiffReviewQueue } from './diff-review';
 import {
   ANNOTATION_CAP,
@@ -235,6 +229,7 @@ import {
 import { publishControlEvent, type ControlEventKind } from './control-publish';
 import { toolDetail, toolSummary } from './control-tool-detail';
 import { itemsLimit, laneItems } from './control-transcript-items';
+import { laneImage } from './control-transcript-images';
 import type { WorkingDiffStat } from '../window-footer-diff-stat';
 import type { ControlCaller, TelegramControlCaller } from './control-types';
 import { parseMentionFanOut } from './mention-parse';
@@ -260,23 +255,10 @@ import {
   hashPolicy,
   isCompactionDrop,
   planPolicyDelivery,
-  renderTimelinePendingLine,
   renderToolIndex,
   renderToolNameLine,
   type LaneToolGates,
 } from './lane-context';
-import {
-  LESSONS_HEADING,
-  injectableLessons,
-  lessonEntries,
-  lessonsEnabled,
-  refreshLessons,
-  renderLessonsBlock,
-  renderLessonsUpdate,
-  watchLessons,
-  type LessonEntry,
-  type LessonsChangedPayload,
-} from './lessons';
 import {
   HANDOFF_WRITE_PROMPT,
   type GithubIssueVerbInput,
@@ -289,7 +271,6 @@ import {
   handleGithubIssuePrompt,
   handoffResumePrompt,
   issueFixPrompt,
-  lessonDistillPrompt,
   postGithubCommentPrompt,
   renderActiveTicketPin,
   renderTicketStateLine,
@@ -435,8 +416,10 @@ import type {
   PendingModelSwitch,
   PermissionDecision,
   PermissionPayload,
+  PromptAttachmentSummary,
   PromptDelivery,
   SessionPickerState,
+  StagedFile,
   StagedImage,
   TranscriptScrollAnchor,
 } from './harness-view-types';
@@ -478,6 +461,7 @@ import {
   makeId,
   parseReviewFindings,
   pathToFileUri,
+  basename,
   shortId,
   truncate,
 } from './harness-format';
@@ -688,7 +672,11 @@ const LANE_PEEK_HEAT_RING_MS = 10 * 60_000;
 const LANE_PEEK_HEAT_SAMPLE_MIN_MS = 900;
 
 const MAX_STAGED_IMAGES = 4;
+const MAX_STAGED_FILES = 4;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const INLINE_TEXT_FILE_MAX_BYTES = 256 * 1024;
+const PROMPT_IMAGES_PREFIX = '/tmp/krypton-prompt-images/';
+const PROMPT_ATTACHMENTS_PREFIX = '/tmp/krypton-prompt-attachments/';
 
 /** spec 322: titlebar action that runs pending Grok/OMP updates. */
 const BACKEND_UPDATE_TOGGLE_ID = 'backend-update';
@@ -718,28 +706,122 @@ function optionalString(params: Record<string, unknown>, key: string): string | 
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
-/** spec 372: `lane.send` images. Only the in-app prompt dialog may attach them,
- *  so the public control API contract stays text-only. */
-function controlImages(params: Record<string, unknown>, fromDialog: boolean): StagedImage[] {
+function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+function base64DecodedBytes(data: string): number {
+  const clean = data.replace(/\s+/g, '');
+  if (!clean) return 0;
+  const pad = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((clean.length * 3) / 4) - pad);
+}
+
+function isSafeTempPath(path: unknown, prefix: string): path is string {
+  return (
+    typeof path === 'string'
+    && path.startsWith(prefix)
+    && path.length > prefix.length
+    && !path.includes('\0')
+    && !path.split('/').includes('..')
+  );
+}
+
+interface ControlMaterializedImage {
+  path: string;
+  mimeType: string;
+  name?: string;
+}
+
+/** spec 372 + spec 415: parse `lane.send` image inputs.
+ *  - `prompt_dialog` supplies inline base64 `StagedImage`s in-process.
+ *  - `control_api` receives Rust-materialized descriptors (written under
+ *    `/tmp/krypton-prompt-images/` by `control.rs`, never raw caller paths). */
+function parseControlImages(
+  params: Record<string, unknown>,
+  caller: ControlCaller | undefined,
+): { inline: StagedImage[]; materialized: ControlMaterializedImage[] } {
   const raw = params.images;
-  if (raw === undefined) return [];
-  if (!fromDialog) throw controlError('invalid_request', 'images are accepted only from the prompt dialog');
+  if (raw === undefined || raw === null) return { inline: [], materialized: [] };
   if (!Array.isArray(raw)) throw controlError('invalid_request', 'images must be an array');
   if (raw.length > MAX_STAGED_IMAGES) {
     throw controlError('invalid_request', `max ${MAX_STAGED_IMAGES} images per message`);
   }
-  return raw.map((item): StagedImage => {
+  if (caller?.source === 'prompt_dialog') {
+    const inline = raw.map((item): StagedImage => {
+      if (typeof item !== 'object' || item === null) throw controlError('invalid_request', 'image must be an object');
+      const data = 'data' in item ? item.data : undefined;
+      const mimeType = 'mimeType' in item ? item.mimeType : undefined;
+      const path = 'path' in item ? item.path : null;
+      if (typeof data !== 'string' || data.length === 0) throw controlError('invalid_request', 'image data must be base64');
+      if (typeof mimeType !== 'string' || !mimeType.startsWith('image/')) {
+        throw controlError('invalid_request', 'image mimeType must be image/*');
+      }
+      if (path !== null && typeof path !== 'string') throw controlError('invalid_request', 'image path must be a string');
+      if (data.length > MAX_IMAGE_BYTES * 1.34) throw controlError('invalid_request', 'image too large (max 5MB)');
+      return { data, mimeType, path };
+    });
+    return { inline, materialized: [] };
+  }
+  if (caller?.source !== 'control_api') {
+    throw controlError('invalid_request', 'images are accepted only from the prompt dialog or control API');
+  }
+  const materialized = raw.map((item): ControlMaterializedImage => {
     if (typeof item !== 'object' || item === null) throw controlError('invalid_request', 'image must be an object');
-    const data = 'data' in item ? item.data : undefined;
+    if ('data' in item && item.data !== undefined) {
+      throw controlError('invalid_request', 'control_api images must be materialized by the control server');
+    }
+    const path = 'path' in item ? item.path : undefined;
     const mimeType = 'mimeType' in item ? item.mimeType : undefined;
-    const path = 'path' in item ? item.path : null;
-    if (typeof data !== 'string' || data.length === 0) throw controlError('invalid_request', 'image data must be base64');
+    const name = 'name' in item && typeof item.name === 'string' && item.name.length > 0 ? item.name : undefined;
+    if (!isSafeTempPath(path, PROMPT_IMAGES_PREFIX)) {
+      throw controlError('invalid_request', 'control_api images must be materialized by the control server');
+    }
     if (typeof mimeType !== 'string' || !mimeType.startsWith('image/')) {
       throw controlError('invalid_request', 'image mimeType must be image/*');
     }
-    if (path !== null && typeof path !== 'string') throw controlError('invalid_request', 'image path must be a string');
-    if (data.length > MAX_IMAGE_BYTES * 1.34) throw controlError('invalid_request', 'image too large (max 5MB)');
-    return { data, mimeType, path };
+    return { path, mimeType, ...(name ? { name } : {}) };
+  });
+  return { inline: [], materialized };
+}
+
+/** spec 415: parse Rust-materialized non-image file descriptors from `control_api`. */
+function parseControlFiles(
+  params: Record<string, unknown>,
+  caller: ControlCaller | undefined,
+): StagedFile[] {
+  const raw = params.files;
+  if (raw === undefined || raw === null) return [];
+  if (caller?.source !== 'control_api') {
+    throw controlError('invalid_request', 'files are accepted only from the control API');
+  }
+  if (!Array.isArray(raw)) throw controlError('invalid_request', 'files must be an array');
+  if (raw.length > MAX_STAGED_FILES) {
+    throw controlError('invalid_request', `max ${MAX_STAGED_FILES} files per message`);
+  }
+  return raw.map((item): StagedFile => {
+    if (typeof item !== 'object' || item === null) throw controlError('invalid_request', 'file must be an object');
+    const path = 'path' in item ? item.path : undefined;
+    const name = 'name' in item ? item.name : undefined;
+    const mimeType = 'mimeType' in item ? item.mimeType : undefined;
+    const bytes = 'bytes' in item ? item.bytes : undefined;
+    const isText = 'isText' in item ? item.isText : false;
+    if (!isSafeTempPath(path, PROMPT_ATTACHMENTS_PREFIX)) {
+      throw controlError('invalid_request', 'control_api files must be materialized by the control server');
+    }
+    if (typeof name !== 'string' || name.length === 0) throw controlError('invalid_request', 'file name is required');
+    if (typeof mimeType !== 'string' || mimeType.length === 0) {
+      throw controlError('invalid_request', 'file mimeType is required');
+    }
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0 || bytes > MAX_IMAGE_BYTES) {
+      throw controlError('invalid_request', 'file size invalid');
+    }
+    return { path, name, mimeType, bytes, isText: isText === true };
   });
 }
 
@@ -891,7 +973,7 @@ const GIT_BRANCH_REFRESH_MS = 150;
 const SPINNER_INTERVAL_MS = 80;
 
 const REMOTE_UNSUPPORTED_HASH_COMMANDS = new Set([
-  '#gallery', '#ui-gallery', '#docs', '#analyses', '#reviews', '#push', '#usage', '#daily', '#lessons',
+  '#gallery', '#ui-gallery', '#docs', '#analyses', '#reviews', '#push', '#usage', '#daily',
   '#xenon', '#termctrl', '#hurl', '#draw', '#ticket', '#review', '#review-thread', '#e2e',
   '#analyze-github-issue', '#create-github-issue', '#dispatch-github-issue',
   '#fix-github-issue', '#handle-github-issue', '#post-github-comment', '#tag-github-issue', '#attach-issue-artifact',
@@ -907,23 +989,6 @@ export const ACP_HARNESS_LEADER_KEYS: readonly LeaderKeySpec[] = [
   { key: '=', label: 'Lane Metrics', icon: 'chart-line', group: 'Harness' },
   { key: '0', label: 'Resume Session', icon: 'rotate-ccw-clock', group: 'Harness', effect: 'important' },
 ];
-
-/** spec 299: the store pressure rides along so the human sees a filling store
- *  without opening `INDEX.md`. Spec 371 renders the write as a lesson notice. */
-function lessonChangeNotice(payload: LessonsChangedPayload): HarnessNotice {
-  let subject = `${payload.slug} — ${payload.title}`;
-  const { active, cap } = payload;
-  if (Number.isFinite(active) && Number.isFinite(cap) && cap > 0) {
-    subject += ` (${active}/${cap})`;
-  }
-  return { source: 'lesson', action: payload.action, tone: 'info', subject };
-}
-
-/** Portable text for readers that do not render the notice payload. */
-export function lessonChangeLine(payload: LessonsChangedPayload): string {
-  return noticeText(lessonChangeNotice(payload));
-}
-
 
 // Tail-window rendering. Only the last N transcript rows render into the DOM
 // to keep the transcript cheap on long sessions. See Spec 103.
@@ -1419,8 +1484,6 @@ export class AcpHarnessView implements ContentView {
   private readonly gitCtl: HarnessGitController;
   /** spec 396: compositor hook. Null in tests that construct the view alone. */
   private openWorkingDiffCb: ((request: WorkingDiffRequest) => Promise<boolean>) | null = null;
-  /** Project-local autonomous Timeline settings and legacy migration state. */
-  private readonly timelineCtl = new HarnessTimelineController(this.timelineHost());
   /** spec 328: `#e2e` — run and track the project's e2e cases from the transcript. */
   private readonly e2eCtl = new HarnessE2eController(this.e2eHost());
   /** spec 276: `#review pass` — harness-sequenced review → fix → re-review rounds. */
@@ -1476,8 +1539,6 @@ export class AcpHarnessView implements ContentView {
   private gitBranchRefreshTimer: number | null = null;
   private gitBranchRefreshGeneration = 0;
   private memoryUnlisten: UnlistenFn | null = null;
-  /** spec 298: transcript line + flash when a lane in this harness writes a lesson. */
-  private lessonsUnlisten: UnlistenFn | null = null;
   private mcpStatsByLane = new Map<string, HarnessMcpLaneStats>();
   private mcpUnlisten: UnlistenFn | null = null;
   private computerApprovalUnlisten: UnlistenFn | null = null;
@@ -1505,10 +1566,8 @@ export class AcpHarnessView implements ContentView {
   /** spec 211: per-lane review-response queue, drained on the lane's next idle.
    *  Third sibling of the artifact-feedback and diff-review queues. */
   private reviewResponseQueue: ReviewResponseQueue;
-  /** spec 149: per-lane artifact feedback queue, drained on the lane's next idle
-   *  (a dedicated queue, NOT the peer LaneInbox). Constructed in the ctor. */
-  private feedbackQueue: ArtifactFeedbackQueue;
-  private docsFeedbackQueue: DocFeedbackQueue;
+  /** spec 174: per-lane docs-browser artifact requests, drained on the lane's
+   *  next idle (a dedicated queue, NOT the peer LaneInbox). Built in the ctor. */
   private docsArtifactQueue: DocArtifactRequestQueue;
   private diffReviewQueue: DiffReviewQueue;
   /** spec 240: human transcript annotations. Constructed immediately after the
@@ -1526,8 +1585,6 @@ export class AcpHarnessView implements ContentView {
   } | null = null;
   private annotationSeq = 0;
   private telemetryPublisher: HarnessTelemetryPublisher | null = null;
-  private feedbackUnlisten: UnlistenFn | null = null;
-  private docsFeedbackUnlisten: UnlistenFn | null = null;
   private docsArtifactUnlisten: UnlistenFn | null = null;
   /** spec 206: unified transcript hint mode for artifacts and references. */
   private openHintMode = false;
@@ -1855,35 +1912,15 @@ export class AcpHarnessView implements ContentView {
         void this.enqueueSystemPrompt(lane, text, undefined, 'annotation');
       },
     });
-    // spec 149: artifact feedback drains on the lane's next idle, like peer mail,
-    // but through its own queue (human→lane review, not lane↔lane mail).
+    // spec 174: docs-browser artifact requests route to the active lane and drain
+    // on idle/awaiting_peer through their own queue (human→lane work, not
+    // lane↔lane mail).
     // ORDERING MATTERS: construct this AFTER the coordinator. LaneBus dispatches
     // subscribers in insertion order, and the coordinator drains peer mail without
     // re-checking status, so it must claim a contested idle first; this queue
     // re-checks status in its own drain and defers when the lane is already busy.
     // If this were constructed first, a peer inbox could be emptied into a turn
     // this queue had already claimed. (Codex-1 review W1.)
-    this.feedbackQueue = new ArtifactFeedbackQueue(this.laneBus, {
-      getLaneStatus: (laneId) => this.lanes.find((l) => l.id === laneId)?.status ?? null,
-      artifactPath: (artifactId) => this.artifacts.get(artifactId)?.path ?? null,
-      injectFeedbackTurn: (laneId, text) => {
-        const lane = this.lanes.find((l) => l.id === laneId);
-        if (lane) void this.enqueueSystemPrompt(lane, text, undefined, 'artifact feedback');
-      },
-    });
-    // spec 172: docs-browser feedback drains the same way, into whichever lane was
-    // resolved as the recipient before accept(). Shares the drain-on-idle core.
-    this.docsFeedbackQueue = new DocFeedbackQueue(
-      this.laneBus,
-      (laneId) => this.lanes.find((l) => l.id === laneId)?.status ?? null,
-      (laneId, text) => {
-        const lane = this.lanes.find((l) => l.id === laneId);
-        if (lane) void this.enqueueSystemPrompt(lane, text, undefined, 'docs feedback');
-      },
-    );
-    // spec 174: docs-browser artifact requests also route to the active lane and
-    // drain on idle/awaiting_peer, but compose an artifact-generation task rather
-    // than source-edit feedback.
     this.docsArtifactQueue = new DocArtifactRequestQueue(
       this.laneBus,
       (laneId) => this.lanes.find((l) => l.id === laneId)?.status ?? null,
@@ -1893,7 +1930,7 @@ export class AcpHarnessView implements ContentView {
       },
     );
     // spec 158: diff review comments drain on the lane's next idle, same as
-    // artifact feedback. Constructed AFTER the feedback queue (and the
+    // docs artifact requests. Constructed AFTER that queue (and the
     // coordinator) for the same reason: LaneBus dispatches in insertion order,
     // so this re-checking drainer must run last and defer when an earlier
     // drainer already claimed a contested idle. (Codex-1 review W2.)
@@ -2452,21 +2489,49 @@ export class AcpHarnessView implements ContentView {
       case 'lane.send': {
         // spec 372: the prompt dialog may send images with empty text, and its
         // text is literal — a leading `@` is a file path, never a lane mention.
+        // spec 415: `control_api` may also attach Rust-materialized images/files.
         const fromDialog = caller?.source === 'prompt_dialog';
-        const text = fromDialog && typeof params.text === 'string'
+        const parsedImages = parseControlImages(params, caller);
+        const files = parseControlFiles(params, caller);
+        const hasAttachments =
+          parsedImages.inline.length > 0 || parsedImages.materialized.length > 0 || files.length > 0;
+        const text = (fromDialog || hasAttachments) && typeof params.text === 'string'
           ? params.text.trim()
           : requiredString(params, 'text').trim();
-        const images = controlImages(params, fromDialog);
         const telegramCaller = caller?.source === 'telegram' ? caller.telegram : undefined;
         if (caller?.source === 'telegram' && !telegramCaller) {
           throw controlError('invalid_request', 'trusted Telegram caller metadata is missing');
         }
-        if (!text && images.length === 0) throw controlError('invalid_request', 'text must not be empty');
-        if (images.length > 0 && this.remoteRuntimeId) {
-          throw controlError('invalid_request', 'local images are unavailable in a remote Harness');
+        if (!text && !hasAttachments) throw controlError('invalid_request', 'text must not be empty');
+        if (hasAttachments && this.remoteRuntimeId) {
+          throw controlError(
+            'invalid_request',
+            files.length > 0
+              ? 'local attachments are unavailable in a remote Harness'
+              : 'local images are unavailable in a remote Harness',
+          );
+        }
+        if (!fromDialog && hasAttachments && text.trimStart().startsWith('@')) {
+          const parsedMention = parseMentionFanOut(text, lane.displayName, this.lanes.map((l) => l.displayName));
+          if (!('kind' in parsedMention) && parsedMention.targets.length > 0) {
+            throw controlError('invalid_request', 'mention fan-out does not support attachments');
+          }
         }
         if (!lane.client || lane.status === 'starting' || lane.status === 'error' || lane.status === 'stopped') {
           throw controlError('lane_not_ready', `${lane.displayName} is ${lane.status}`);
+        }
+        const images: StagedImage[] = parsedImages.inline.slice();
+        for (const item of parsedImages.materialized) {
+          const loaded = await readImageFile(item.path);
+          if (!loaded.ok) {
+            throw controlError('invalid_request', `staged image unreadable: ${loaded.reason}`);
+          }
+          images.push({
+            data: bytesToBase64(loaded.bytes),
+            mimeType: loaded.mimeType,
+            path: item.path,
+            ...(item.name ? { name: item.name } : {}),
+          });
         }
         if (images.length > 0 && !lane.supportsImages) {
           this.flashChip(`${lane.displayName} did not advertise image support; sending anyway`);
@@ -2478,6 +2543,7 @@ export class AcpHarnessView implements ContentView {
           lane.queuedPrompts.push({
             text,
             images,
+            ...(files.length > 0 ? { files } : {}),
             mentionTargets: [],
             ...(telegramCaller ? { telegramCaller } : {}),
             ...(fromDialog ? { literal: true as const } : {}),
@@ -2489,6 +2555,7 @@ export class AcpHarnessView implements ContentView {
           clearDraft: false,
           telegramCaller,
           literal: fromDialog,
+          files,
         });
         return { status: 'started', lane: lane.displayName };
       }
@@ -2546,6 +2613,15 @@ export class AcpHarnessView implements ContentView {
           { user: lane.currentUserId, assistant: lane.currentAssistantId, thought: lane.currentThoughtId },
           itemsLimit(params.limit),
         );
+      case 'lane.image': {
+        const epoch = lane.spawnEpoch;
+        return laneImage(
+          () => !this.permissionCountDisposed && this.lanes.includes(lane) && lane.spawnEpoch === epoch
+            ? lane.transcript
+            : null,
+          params,
+        );
+      }
       case 'lane.tool_detail': {
         const id = requiredString(params, 'id');
         const item = lane.transcript.find((entry) => entry.id === id);
@@ -2987,125 +3063,11 @@ export class AcpHarnessView implements ContentView {
       },
     );
 
-    // spec 149: a browser POSTed artifact feedback. Rust blocks on this round-trip
-    // (mirrors peer_send): resolve the registry laneLabel → live lane, de-dupe by
-    // batchId, enqueue into the dedicated feedback queue, and reply with the
-    // acceptance so the POST reports a real status (not fire-and-forget).
-    this.feedbackUnlisten = await listen<{
-      harnessId?: string;
-      laneLabel: string;
-      artifactId: string;
-      artifactTitle: string;
-      batchId: string;
-      comments: ArtifactComment[];
-      requestId?: string;
-    }>('acp-artifact-feedback-received', (e) => {
-      const p = e.payload;
-      if (!this.harnessMemoryId || p.harnessId !== this.harnessMemoryId) return;
-      const reply = (result: unknown): void => {
-        if (!p.requestId) return;
-        void invoke('acp_bus_reply', { requestId: p.requestId, result }).catch((err) => {
-          console.warn('acp_bus_reply (feedback) failed', err);
-        });
-      };
-      // Resolve the registry's laneLabel → the live authoring lane. A closed /
-      // `#new`'d lane has had its token revoked in Rust (so the POST would have
-      // 410'd first); this guards the race where the lane is gone but the token
-      // lingered, replying no-live-lane → 409.
-      const lane = this.lanes.find((l) => l.displayName === p.laneLabel && l.status !== 'stopped');
-      if (!lane) {
-        reply({ accepted: false, reason: 'no_live_lane' });
-        return;
-      }
-      // Forward-only revocation guard against the close/`#new` race: the Rust
-      // token revoke is async (fire-and-forget invoke), but `dropAllArtifactsForLane`
-      // deletes the artifact RECORD synchronously. So if a feedback event for an
-      // old session is processed after the lane was reset, the record is already
-      // gone — reject rather than enqueue into the same-id/displayName successor
-      // session. (`#restart` keeps the registered record, so this passes there.)
-      const record = this.artifacts.get(p.artifactId);
-      if (!record || record.laneLabel !== p.laneLabel) {
-        reply({ accepted: false, reason: 'no_live_lane' });
-        return;
-      }
-      const envelope: ArtifactFeedbackEnvelope = {
-        kind: 'artifact_feedback',
-        batchId: p.batchId,
-        artifactId: p.artifactId,
-        artifactTitle: p.artifactTitle,
-        laneLabel: p.laneLabel,
-        comments: p.comments ?? [],
-        sentAt: Date.now(),
-      };
-      const outcome = this.feedbackQueue.accept(lane.id, envelope);
-      if (outcome === 'duplicate') {
-        // A retried POST after a bus timeout — already queued, ack idempotently.
-        reply({ accepted: true, reason: 'duplicate' });
-        return;
-      }
-      const n = envelope.comments.length;
-      const feedbackText = `${n} comment${n === 1 ? '' : 's'} received on artifact «${p.artifactTitle}»`;
-      this.appendNotice(lane, {
-        source: 'review', action: 'feedback', tone: 'info',
-        subject: `${n} comment${n === 1 ? '' : 's'} on artifact «${p.artifactTitle}»`,
-      }, feedbackText);
-      this.scheduleLaneRender(lane);
-      reply({ accepted: true });
-    });
-
-    // spec 172: a browser POSTed docs-browser feedback. A doc has no owning lane
-    // (it is a repo file, not a lane artifact), so the recipient is THIS harness's
-    // currently active lane — resolved here at delivery, redirectable by switching
-    // the active lane in-app. Rust blocks on this round-trip like artifact feedback.
-    this.docsFeedbackUnlisten = await listen<{
-      harnessId?: string;
-      docPath: string;
-      batchId: string;
-      comments: DocComment[];
-      requestId?: string;
-    }>('acp-docs-feedback-received', (e) => {
-      const p = e.payload;
-      if (!this.harnessMemoryId || p.harnessId !== this.harnessMemoryId) return;
-      const reply = (result: unknown): void => {
-        if (!p.requestId) return;
-        void invoke('acp_bus_reply', { requestId: p.requestId, result }).catch((err) => {
-          console.warn('acp_bus_reply (docs feedback) failed', err);
-        });
-      };
-      // No token/registry to resolve: route to the harness's active live lane.
-      // An idle/empty harness with no usable lane has no recipient → 409.
-      const lane = this.activeLane();
-      if (!lane || lane.status === 'stopped') {
-        reply({ accepted: false, reason: 'no_live_lane' });
-        return;
-      }
-      const envelope: DocFeedbackEnvelope = {
-        kind: 'doc_feedback',
-        batchId: p.batchId,
-        harnessId: this.harnessMemoryId,
-        docPath: p.docPath,
-        comments: p.comments ?? [],
-        sentAt: Date.now(),
-      };
-      const outcome = this.docsFeedbackQueue.accept(lane.id, envelope);
-      if (outcome === 'duplicate') {
-        reply({ accepted: true, reason: 'duplicate' });
-        return;
-      }
-      const n = envelope.comments.length;
-      const feedbackText = `${n} comment${n === 1 ? '' : 's'} received on docs «${p.docPath}»`;
-      this.appendNotice(lane, {
-        source: 'docs', action: 'feedback', tone: 'info',
-        subject: `${n} comment${n === 1 ? '' : 's'} on docs «${p.docPath}»`,
-      }, feedbackText);
-      this.scheduleLaneRender(lane);
-      reply({ accepted: true });
-    });
-
-    // spec 174: a browser POSTed a docs-browser artifact request. Like docs
-    // feedback, the recipient is this harness's active live lane. The lane still
-    // creates the artifact through artifact_new/edit/artifact_register so the
-    // normal artifact transcript, write grant, and feedback token all apply.
+    // spec 174: a browser POSTed a docs-browser artifact request. A doc has no
+    // owning lane, so the recipient is this harness's active live lane. Rust
+    // blocks on this round-trip (mirrors peer_send). The lane still creates the
+    // artifact through artifact_new/edit/artifact_register so the normal
+    // artifact transcript, write grant, and feedback token all apply.
     this.docsArtifactUnlisten = await listen<{
       harnessId?: string;
       docPath: string;
@@ -5450,10 +5412,6 @@ export class AcpHarnessView implements ContentView {
       this.memoryUnlisten();
       this.memoryUnlisten = null;
     }
-    if (this.lessonsUnlisten) {
-      this.lessonsUnlisten();
-      this.lessonsUnlisten = null;
-    }
     if (this.remoteConnectionUnlisten) {
       this.remoteConnectionUnlisten();
       this.remoteConnectionUnlisten = null;
@@ -5484,7 +5442,6 @@ export class AcpHarnessView implements ContentView {
       this.reviewPriorityUnlisten();
       this.reviewPriorityUnlisten = null;
     }
-    this.timelineCtl.dispose();
     this.reviewLoopCtl.dispose();
     // The store is a private member GC'd with the view, and dispose already
     // re-published `highCount: 0` to the footer above — no explicit clear needed
@@ -5513,20 +5470,10 @@ export class AcpHarnessView implements ContentView {
       this.reviewUnlisten();
       this.reviewUnlisten = null;
     }
-    if (this.feedbackUnlisten) {
-      this.feedbackUnlisten();
-      this.feedbackUnlisten = null;
-    }
-    if (this.docsFeedbackUnlisten) {
-      this.docsFeedbackUnlisten();
-      this.docsFeedbackUnlisten = null;
-    }
     if (this.docsArtifactUnlisten) {
       this.docsArtifactUnlisten();
       this.docsArtifactUnlisten = null;
     }
-    this.feedbackQueue.dispose();
-    this.docsFeedbackQueue.dispose();
     this.docsArtifactQueue.dispose();
     this.diffReviewQueue.dispose();
     this.reviewResponseQueue.dispose();
@@ -5854,9 +5801,7 @@ export class AcpHarnessView implements ContentView {
       this.renderTriageOverlayEl();
       return;
     }
-    const target = this.lanes.find((l) => l.id === item.laneId);
-    const lessonNudge = target ? this.laneToolGates(target)?.lessons === true : false;
-    const result = this.coordinator.deliverRedirect(item.laneId, text, lessonNudge);
+    const result = this.coordinator.deliverRedirect(item.laneId, text);
     if (!result.delivered) {
       // Edge case: stopped/cancelled lane — item stays open, surface a notice.
       const lane = this.lanes.find((l) => l.id === item.laneId);
@@ -7068,11 +7013,6 @@ export class AcpHarnessView implements ContentView {
       this.laneModels = {};
     }
 
-    // spec 298: lessons are global; the cache is app-wide and the first policy
-    // of every lane should already carry them.
-    void watchLessons();
-    await refreshLessons();
-
     try {
       this.pickerEntries = harnessBackends(await AcpClient.listBackends(), { remote: this.remoteRuntimeId !== null });
       this.systemRows = [
@@ -7178,9 +7118,6 @@ export class AcpHarnessView implements ContentView {
         if (handoffId) void this.autoPushHandoff(handoffId);
       });
     });
-    this.lessonsUnlisten = await listen<LessonsChangedPayload>('acp-lessons-changed', (event) => {
-      if (event.payload.harnessId === this.harnessMemoryId) this.handleLessonsChanged(event.payload);
-    });
     this.mcpUnlisten = await listen<{ harnessId: string; laneLabel: string }>('acp-harness-mcp-touched', (event) => {
       if (event.payload.harnessId === this.harnessMemoryId) void this.refreshMcpStats();
     });
@@ -7203,14 +7140,11 @@ export class AcpHarnessView implements ContentView {
     this.reviewUnlisten = await listen<ReviewEventPayload>('acp-harness-review', (event) => {
       if (event.payload.harnessId === this.harnessMemoryId) this.handleReviewEvent(event.payload);
     });
-    await this.timelineCtl.subscribe();
     await this.refreshMemory();
     await this.refreshMcpStats();
     await this.refreshArtifacts();
     await this.refreshIssueBindings();
     await this.ticketCtl.refreshActiveTicket();
-    await this.timelineCtl.refreshPendingCount();
-    await this.timelineCtl.refreshSettings();
   }
 
   // ─── spec 178: GitHub issue fixing ────────────────────────────────────────
@@ -7585,7 +7519,7 @@ export class AcpHarnessView implements ContentView {
   }
 
   /**
-   * spec 212/259: `#xenon [status | timeline [<topic>] | token <token> | token clear]`.
+   * spec 212: `#xenon [status | token <token> | token clear]`.
    *
    * Bare `#xenon` opens the project page. `token` is the one way to get a
    * bearer token into the OS credential vault — the token is never echoed to
@@ -7651,9 +7585,7 @@ export class AcpHarnessView implements ContentView {
       return;
     }
     try {
-      const url = args[0] === 'timeline'
-        ? xenonProjectUrl(status, args.slice(1).join(' '))
-        : xenonProjectUrl(status);
+      const url = xenonProjectUrl(status);
       await invoke('open_url', { url });
       this.flashChip(url);
     } catch (e) {
@@ -8015,37 +7947,6 @@ export class AcpHarnessView implements ContentView {
       this.renderSessionDock();
     } catch {
       // ignore — stats are diagnostic only
-    }
-  }
-
-  /** spec 298: a lane in this harness recorded or retired a global lesson. The
-   *  app-wide cache refreshes on its own listener; this only makes the write
-   *  visible where it happened. */
-  private handleLessonsChanged(payload: LessonsChangedPayload): void {
-    const lane = this.lanes.find((l) => l.displayName === payload.laneLabel);
-    if (lane) {
-      this.appendNotice(lane, lessonChangeNotice(payload));
-      this.scheduleLaneRender(lane);
-    }
-    this.flashChip(`lesson ${payload.action}: ${payload.slug}`);
-  }
-
-  /** spec 298: `#lessons` — open the generated index in the Markdown Viewer. */
-  private async openLessonsIndex(): Promise<void> {
-    const snapshot = await refreshLessons();
-    if (!snapshot) {
-      this.flashChip('lessons unavailable');
-      return;
-    }
-    if (!this.openMarkdownViewCb) {
-      this.flashChip(`lessons · ${snapshot.entries.length} — ${snapshot.indexPath}`);
-      return;
-    }
-    try {
-      await this.openMarkdownViewCb(snapshot.indexPath);
-      this.flashChip(`lessons · ${snapshot.entries.length}/${snapshot.cap}`);
-    } catch (e) {
-      this.flashChip(`could not open ${snapshot.indexPath}: ${errorText(e)}`);
     }
   }
 
@@ -8866,11 +8767,14 @@ export class AcpHarnessView implements ContentView {
       liveDelegationId?: string;
       /** spec 372: prompt-dialog text — skip lane-mention fan-out. */
       literal?: boolean;
+      /** spec 415: non-image files attached to this prompt. */
+      files?: StagedFile[];
     },
   ): Promise<{ handled: boolean; delivered: boolean }> {
     if (!lane.client) return { handled: false, delivered: false };
+    const files = opts?.files ?? [];
     if (!opts?.literal) {
-      const mention = this.tryMentionFanOut(lane, text, images.length > 0, {
+      const mention = this.tryMentionFanOut(lane, text, images.length > 0 || files.length > 0, {
         clearDraftOnDeliver: opts?.clearDraft === true,
       });
       if (mention.handled) return mention;
@@ -8878,6 +8782,7 @@ export class AcpHarnessView implements ContentView {
     lane.activeTelegramTurn = opts?.telegramCaller ?? null;
     const userItem = this.appendTranscript(lane, 'user', text, {
       stagedImages: images,
+      stagedFiles: files,
       ...(opts?.telegramCaller ? { telegramProvenance: opts.telegramCaller } : {}),
       ...(opts?.liveDelegationId ? { voice: true as const } : {}),
     });
@@ -8898,9 +8803,22 @@ export class AcpHarnessView implements ContentView {
     if (agentCommand && lane.policyDelivery && /^\/compact\b/.test(text.trim())) {
       lane.policyDelivery.stale = true;
     }
+    // spec 415: inline small UTF-8 files when the lane supports embedded context
+    // (except `fx`, which treats every resource URI as an AGENTS.md target).
+    const fileTexts = new Map<string, string>();
+    if (files.length > 0 && lane.supportsEmbeddedContext && lane.backendId !== 'fx') {
+      for (const file of files) {
+        if (!file.isText || file.bytes > INLINE_TEXT_FILE_MAX_BYTES) continue;
+        try {
+          fileTexts.set(file.path, await invoke<string>('read_staged_attachment_text', { path: file.path }));
+        } catch {
+          // Fall back to `resource_link` when the temp file cannot be read inline.
+        }
+      }
+    }
     const blocks = agentCommand
-      ? this.buildUserBlocks(text, images)
-      : this.buildPromptBlocks(lane, text, images);
+      ? this.buildUserBlocks(text, images, files, fileTexts)
+      : this.buildPromptBlocks(lane, text, images, files, fileTexts);
     this.updateComposerTick();
     this.render();
     // spec 199: a force-restart mid-turn bumps spawnEpoch and swaps the client;
@@ -8983,6 +8901,7 @@ export class AcpHarnessView implements ContentView {
       telegramCaller: next.telegramCaller,
       liveDelegationId: next.liveDelegationId,
       literal: next.literal === true,
+      files: next.files,
     })
       .then((r) => {
         if (r.delivered) return; // a turn started; the next finishTurn drains the rest
@@ -9014,22 +8933,50 @@ export class AcpHarnessView implements ContentView {
     this.render();
   }
 
-  /** The user's own blocks — images, then text. spec 278: a steer sends only
-   *  these; the lane-context packet is already in the turn. */
-  private buildUserBlocks(userText: string, images: StagedImage[]): ContentBlock[] {
+  /** The user's own blocks — images, files, then text. spec 278: a steer sends
+   *  only these; the lane-context packet is already in the turn. */
+  private buildUserBlocks(
+    userText: string,
+    images: StagedImage[],
+    files: StagedFile[] = [],
+    fileTexts?: ReadonlyMap<string, string>,
+  ): ContentBlock[] {
     const imageBlocks: ContentBlock[] = images.map((img) => ({
       type: 'image',
       data: img.data,
       mimeType: img.mimeType,
       ...(img.path ? { uri: pathToFileUri(img.path) } : {}),
     }));
+    const fileBlocks: ContentBlock[] = files.map((file): ContentBlock => {
+      const uri = pathToFileUri(file.path);
+      const text = fileTexts?.get(file.path);
+      if (text !== undefined) {
+        return {
+          type: 'resource',
+          resource: { uri, mimeType: file.mimeType, text },
+        };
+      }
+      return {
+        type: 'resource_link',
+        uri,
+        name: file.name,
+        mimeType: file.mimeType,
+        size: file.bytes,
+      };
+    });
     const userBlocks: ContentBlock[] = [];
     if (userText) userBlocks.push({ type: 'text', text: userText });
-    return [...imageBlocks, ...userBlocks];
+    return [...imageBlocks, ...fileBlocks, ...userBlocks];
   }
 
-  private buildPromptBlocks(lane: HarnessLane, userText: string, images: StagedImage[] = []): ContentBlock[] {
-    const tail = this.buildUserBlocks(userText, images);
+  private buildPromptBlocks(
+    lane: HarnessLane,
+    userText: string,
+    images: StagedImage[] = [],
+    files: StagedFile[] = [],
+    fileTexts?: ReadonlyMap<string, string>,
+  ): ContentBlock[] {
+    const tail = this.buildUserBlocks(userText, images, files, fileTexts);
     // The role block rides inside the SAME leading packet as the lane-context
     // stub so adapters that only honor the first resource/text block still see
     // both. Never emit the role block as a second block.
@@ -9057,46 +9004,37 @@ export class AcpHarnessView implements ContentView {
   }
 
   /** spec 289: the leading block. The turn header goes every turn; the lane
-   *  policy only when this agent session has not seen it. spec 332: lessons are
-   *  compared by content, so a lesson change after the policy went out rides
-   *  this turn's header as a delta. The role block lives inside the policy, so
-   *  it still rides in the SAME block as the header — never as a second block. */
+   *  policy only when this agent session has not seen it. The role block lives
+   *  inside the policy, so it still rides in the SAME block as the header —
+   *  never as a second block. */
   private composeLeadingContext(lane: HarnessLane): string {
     const policy = this.renderLanePolicy(lane);
-    const plan = planPolicyDelivery(lane.policyDelivery, hashPolicy(policy.hashInput), policy.lessons);
+    const plan = planPolicyDelivery(lane.policyDelivery, hashPolicy(policy));
     lane.policyDelivery = plan.next;
-    const header = this.renderTurnHeader(lane, plan.lessons ? renderLessonsUpdate(plan.lessons) : null);
-    return plan.send ? `${header}\n${policy.text}` : header;
+    const header = this.renderTurnHeader(lane);
+    return plan.send ? `${header}\n${policy}` : header;
   }
 
   /** spec 289: gates shared by the header's tool-name line and the policy's
    *  tool index. Null when the hook server never started, so no tools exist. */
-  private laneToolGates(lane: HarnessLane): LaneToolGates | null {
+  private laneToolGates(_lane: HarnessLane): LaneToolGates | null {
     if (!this.harnessMemoryId || !this.harnessMemoryPort) return null;
-    const timeline = !this.remoteRuntimeId && lane.backendId !== 'pi-acp';
     return {
-      timeline,
-      timelineAutomaticRecording: timeline && this.timelineCtl.automaticRecording,
-      timelinePendingCount: timeline ? this.timelineCtl.pendingCount : 0,
       peers: this.lanes.length > 1,
-      lessons: lessonsEnabled() && lane.backendId !== 'pi-acp',
     };
   }
 
   /** spec 289: sent every turn. The tool-name line keeps spec 130's naming
    *  guarantee even after a compaction Krypton cannot detect, except on backends
-   *  that list every MCP tool themselves (spec 332). The ticket state, Timeline
-   *  backlog and lesson delta change between policy sends, so they live here;
-   *  Telegram provenance belongs to this turn only. */
-  private renderTurnHeader(lane: HarnessLane, lessonsUpdate: string | null): string {
+   *  that list every MCP tool themselves (spec 332). The ticket state changes
+   *  between policy sends, so it lives here; Telegram provenance belongs to this
+   *  turn only. */
+  private renderTurnHeader(lane: HarnessLane): string {
     const lines = [`You are lane ${lane.displayName}.`];
     const gates = this.laneToolGates(lane);
     if (gates && !backendListsMcpTools(lane.backendId)) lines.push(renderToolNameLine(gates));
     const ticket = this.ticketCtl.activeTicket;
     if (ticket) lines.push(renderTicketStateLine(ticket));
-    const pending = gates ? renderTimelinePendingLine(gates) : null;
-    if (pending) lines.push(pending);
-    if (lessonsUpdate) lines.push(lessonsUpdate);
     const caller = lane.activeTelegramTurn;
     if (caller) {
       lines.push(
@@ -9109,10 +9047,8 @@ export class AcpHarnessView implements ContentView {
   /** spec 289: everything that holds until the roster, gates, ticket, or
    *  role change. Memory (handoff_set) is intentionally NOT advertised:
    *  per the handoff-only decision (spec 165) the #handoff prompt names it
-   *  when the user invokes it; #resume embeds the document (spec 293).
-   *  spec 332: `hashInput` reduces the lessons block to its heading, so a lesson
-   *  edit never moves the hash; lessons on/off and empty/non-empty still do. */
-  private renderLanePolicy(lane: HarnessLane): { text: string; hashInput: string; lessons: LessonEntry[] } {
+   *  when the user invokes it; #resume embeds the document (spec 293). */
+  private renderLanePolicy(lane: HarnessLane): string {
     const head: string[] = [];
     // spec 194: the shared ticket scope leads — never buried under the tool index.
     const ticket = this.ticketCtl.activeTicket;
@@ -9135,19 +9071,11 @@ export class AcpHarnessView implements ContentView {
         ? 'Connected computers: use "$KRYPTONCTL_PATH" computer list --json to see targets the user connected in Krypton; use "$KRYPTONCTL_PATH" computer exec <id> -- <quoted-command> to request one remote command. If the user enabled bypassCommandApproval for that computer, any command runs without asking; otherwise read-only commands from Krypton\'s built-in list may run immediately when the computer allows it, and other commands wait for approval of the exact command. Pass --cwd instead of cd, and avoid redirection, $, globs and ~ so a read-only command qualifies. Never expose the capability from your environment.'
         : 'Connected computers: call computer_list to discover targets the user connected in Krypton, then computer_exec with a connected computerId and exact command. If the user enabled bypassCommandApproval for that computer, any command runs without asking; otherwise read-only commands from Krypton\'s built-in list may run immediately when the computer allows it, and other commands wait for approval of the exact command. Pass cwd instead of cd, and avoid redirection, $, globs and ~ so a read-only command qualifies.');
     }
-    // spec 298: every lane reads the global lessons, including lanes that
-    // cannot write them (Pi, no hook server).
-    const lessons = lessonsEnabled() ? injectableLessons(lessonEntries()) : [];
-    const lessonsBlock = renderLessonsBlock(lessons);
     // spec 283/294: figure guidance needs no MCP tool, so it survives the memory-unavailable branch.
     const tail = [SVG_FENCE_GUIDANCE, MERMAID_FENCE_GUIDANCE];
     const role = this.renderRoleBlock(lane);
     if (role) tail.push('', role);
-    return {
-      text: [...head, ...(lessonsBlock ? [lessonsBlock] : []), ...tail].join('\n'),
-      hashInput: [...head, ...(lessonsBlock ? [LESSONS_HEADING] : []), ...tail].join('\n'),
-      lessons,
-    };
+    return [...head, ...tail].join('\n');
   }
 
   /** The built-in role prompt (Polly/Debby/Salty), or null when none is set. */
@@ -9511,7 +9439,7 @@ export class AcpHarnessView implements ContentView {
     const item = this.appendPermissionTranscript(lane, permission, payload);
     permission.transcriptItem = item;
     const harnessToolName = permission.harnessTool;
-    if (harnessToolName && (pickPermissionOption(permission.options, 'accept') || harnessToolFamily(harnessToolName) === 'timeline')) {
+    if (harnessToolName && pickPermissionOption(permission.options, 'accept')) {
       void this.resolveHarnessPermission(lane, permission, harnessToolName);
       return;
     }
@@ -9705,20 +9633,7 @@ export class AcpHarnessView implements ContentView {
   private async resolveHarnessPermission(lane: HarnessLane, permission: HarnessPermission, toolName: string): Promise<void> {
     if (!lane.client) return;
     const option = pickPermissionOption(permission.options, 'accept');
-    if (!option) {
-      const diagnostic = `Timeline tool ${toolName} cannot run: adapter supplied no accept permission option`;
-      this.updatePermissionDecision(permission, 'failed', 'Timeline unavailable', diagnostic);
-      this.appendNotice(lane, {
-        source: 'perm', action: 'timeline off', tone: 'fault', subject: diagnostic,
-      }, diagnostic);
-      try {
-        await lane.client.respondPermission(permission.requestId, null);
-      } catch (e) {
-        this.appendPermissionReplyFailure(lane, e);
-      }
-      this.render();
-      return;
-    }
+    if (!option) return;
     const family = harnessToolFamily(toolName);
     try {
       await lane.client.respondPermission(permission.requestId, option.optionId);
@@ -10718,15 +10633,13 @@ export class AcpHarnessView implements ContentView {
     }
     // spec 149: revoke the lane's feedback tokens (pending AND registered) so a
     // browser page left open on a closed/#new'd lane gets `410 revoked` rather
-    // than routing into a same-display-name successor. `#restart` does NOT call
+    // than reading a same-display-name successor's artifact. `#restart` does NOT call
     // this path (it uses cancelPendingArtifactsForLane) — the channel survives.
     void invoke('acp_revoke_artifact_feedback', {
       harnessId: this.harnessMemoryId,
       laneLabel: lane.displayName,
     }).catch(() => undefined);
-    // Drop any queued-but-undrained feedback for the lane's now-dead session.
-    this.feedbackQueue.dropLane(lane.id);
-    this.docsFeedbackQueue.dropLane(lane.id);
+    // Drop any queued-but-undrained requests for the lane's now-dead session.
     this.docsArtifactQueue.dropLane(lane.id);
     this.diffReviewQueue.dropLane(lane.id);
     this.annotationQueue.dropLane(lane.id);
@@ -11391,6 +11304,7 @@ export class AcpHarnessView implements ContentView {
     this.clearToolError(lane.id); // spec 365
     this.assistCtl.onLaneGone(lane); // spec 306
     lane.spawnEpoch += 1;
+    disposeAllImages(lane.imageState);
     this.publishStream(lane, 'lane_closed', {
       sessionId: lane.sessionId,
     });
@@ -11441,7 +11355,6 @@ export class AcpHarnessView implements ContentView {
       this.orchestratorLaneId = null;
       this.closeOrchestratorConsole();
     }
-    disposeAllImages(lane.imageState);
     lane.subagentChildren.clear();
     clearToolTranscriptRetention(lane);
     const index = this.lanes.findIndex((l) => l.id === lane.id);
@@ -12076,11 +11989,6 @@ export class AcpHarnessView implements ContentView {
       await this.ticketCtl.runTicketCommand(parts.slice(1));
       return;
     }
-    if (parts[0] === '#timeline') {
-      this.setDraft(lane, '', 0);
-      await this.timelineCtl.runCommand(lane, text);
-      return;
-    }
     if (parts[0] === '#e2e') {
       this.setDraft(lane, '', 0);
       await this.e2eCtl.runCommand(lane, text);
@@ -12330,27 +12238,6 @@ export class AcpHarnessView implements ContentView {
     // guarded on projectDir (writes/reads repo files, not the memory store).
     // Draft is cleared before validation, so a rejected command still consumes the
     // typed text — intentional, matching #handoff.
-    // spec 298: global lessons. `#lesson` needs no project dir — the store is
-    // global and written through the lane's own lesson_* tools.
-    if (parts[0] === '#lesson') {
-      this.setDraft(lane, '', 0);
-      if (!lessonsEnabled()) {
-        this.flashChip('lessons disabled');
-        return;
-      }
-      if (lane.status !== 'idle' && lane.status !== 'awaiting_peer') {
-        this.flashChip('lane busy - #cancel first');
-        return;
-      }
-      const hint = text.trim().slice('#lesson'.length).trim();
-      await this.enqueueSystemPrompt(lane, lessonDistillPrompt(hint), undefined, 'distilling lessons');
-      return;
-    }
-    if (parts[0] === '#lessons') {
-      this.setDraft(lane, '', 0);
-      await this.openLessonsIndex();
-      return;
-    }
     if (parts[0] === '#wiki') {
       this.setDraft(lane, '', 0);
       if (!this.projectDir) {
@@ -14478,10 +14365,31 @@ export class AcpHarnessView implements ContentView {
     text: string,
     metadata: Pick<HarnessTranscriptItem, 'telegramProvenance' | 'steer' | 'voice'> & {
       stagedImages?: StagedImage[];
+      stagedFiles?: StagedFile[];
     } = {},
   ): HarnessTranscriptItem {
-    const { stagedImages, ...rowMetadata } = metadata;
+    const { stagedImages, stagedFiles, ...rowMetadata } = metadata;
     const item: HarnessTranscriptItem = { id: makeId(), kind, text, createdAt: Date.now(), ...rowMetadata };
+    if (kind === 'user') {
+      const summaries: PromptAttachmentSummary[] = [];
+      for (const img of stagedImages ?? []) {
+        summaries.push({
+          kind: 'image',
+          name: img.name ?? (img.path ? basename(img.path) : img.mimeType),
+          mimeType: img.mimeType,
+          bytes: base64DecodedBytes(img.data),
+        });
+      }
+      for (const file of stagedFiles ?? []) {
+        summaries.push({
+          kind: 'file',
+          name: file.name,
+          mimeType: file.mimeType,
+          bytes: file.bytes,
+        });
+      }
+      if (summaries.length > 0) item.attachments = summaries;
+    }
     // spec 281: a user row opens a new per-turn image-path dedupe window.
     if (kind === 'user') lane.imageState.turnPaths.clear();
     const dropped = appendBoundedTranscriptItem(lane, item);
@@ -14845,11 +14753,13 @@ export class AcpHarnessView implements ContentView {
     force: boolean,
   ): Promise<void> {
     const state = lane.imageState;
+    const epoch = lane.spawnEpoch;
     const path = image.path;
     if (!path) return Promise.resolve();
     state.queue = state.queue.then(async () => {
       const result = await readImageFile(path);
-      if (lane.imageState !== state || !lane.transcript.includes(item) || !item.images?.includes(image)) return;
+      if (this.permissionCountDisposed || !this.lanes.includes(lane) || lane.spawnEpoch !== epoch ||
+        lane.imageState !== state || !lane.transcript.includes(item) || !item.images?.includes(image)) return;
       const owner = state.turnPaths.get(path);
       const shownElsewhere = !force && owner !== undefined && owner !== image.imageId &&
         state.live.some((other) => other.imageId === owner);
@@ -17046,20 +16956,6 @@ export class AcpHarnessView implements ContentView {
       issueBinding: (issueKey) => view.issueBindings.get(issueKey) ?? null,
       runGithubIssuePromptVerb: (lane, verb, args) => view.runGithubIssuePromptVerb(lane, verb, args),
       trackCommandRun: (lane, text, work) => view.trackCommandRun(lane, text, work),
-    };
-  }
-
-  private timelineHost(): HarnessTimelineHost {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const view = this;
-    return {
-      get element() { return view.element; },
-      get lanes() { return view.lanes; },
-      get activeLaneId() { return view.activeLaneId; },
-      get harnessMemoryId() { return view.harnessMemoryId; },
-      get remoteRuntimeId() { return view.remoteRuntimeId; },
-      flashChip: (text) => view.flashChip(text),
-      enqueueSystemPrompt: (lane, text, drain, label) => view.enqueueSystemPrompt(lane, text, drain, label),
     };
   }
 

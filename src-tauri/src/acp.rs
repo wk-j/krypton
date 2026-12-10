@@ -2803,8 +2803,7 @@ fn steering_supported(init: &Value) -> bool {
 
 fn omp_background_jobs_supported(init: &Value) -> bool {
     let capability = &init["_meta"]["omp"]["backgroundJobs"];
-    capability["version"].as_f64() == Some(1.0)
-        && capability["snapshot"].as_bool() == Some(true)
+    capability["version"].as_f64() == Some(1.0) && capability["snapshot"].as_bool() == Some(true)
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -2830,7 +2829,9 @@ fn omp_background_job_params(
                 .any(|id| id.trim().is_empty() || id.len() > 512)
         })
     {
-        return Err("OMP snapshot requires at most 20 nonempty identities of at most 512 bytes".to_string());
+        return Err(
+            "OMP snapshot requires at most 20 nonempty identities of at most 512 bytes".to_string(),
+        );
     }
     let session_id = session_id
         .filter(|id| !id.is_empty())
@@ -2865,7 +2866,10 @@ mod omp_background_job_tests {
     }
 
     fn identity(id: &str, tool_call_id: &str) -> OmpBackgroundJobIdentity {
-        OmpBackgroundJobIdentity { id: id.into(), tool_call_id: tool_call_id.into() }
+        OmpBackgroundJobIdentity {
+            id: id.into(),
+            tool_call_id: tool_call_id.into(),
+        }
     }
 
     #[test]
@@ -2884,8 +2888,19 @@ mod omp_background_job_tests {
 
     #[test]
     fn snapshot_validates_entire_bounded_identity_batch() {
-        for job in [identity("", "call"), identity("bg", " "), identity(&"x".repeat(513), "call"), identity("bg", &"x".repeat(513))] {
-            assert!(omp_background_job_params("omp", true, Some("own"), &[identity("valid", "call"), job]).is_err());
+        for job in [
+            identity("", "call"),
+            identity("bg", " "),
+            identity(&"x".repeat(513), "call"),
+            identity("bg", &"x".repeat(513)),
+        ] {
+            assert!(omp_background_job_params(
+                "omp",
+                true,
+                Some("own"),
+                &[identity("valid", "call"), job]
+            )
+            .is_err());
         }
         let mut jobs: Vec<_> = (0..20).map(|_| identity("bg", "call")).collect();
         assert!(omp_background_job_params("omp", true, Some("own"), &jobs).is_ok());
@@ -3463,7 +3478,11 @@ pub async fn acp_omp_background_job_status(
     {
         Ok(result) => result,
         Err(_) => {
-            client.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
+            client
+                .pending
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&id);
             Err("OMP background job snapshot timed out after 2s".to_string())
         }
     }

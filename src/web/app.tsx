@@ -10,7 +10,7 @@
 // command-centre plate — with no loopback-kit styling.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { JSX } from 'react';
+import type { DragEvent, JSX } from 'react';
 
 import { useKeymap, useLatest } from '../loopback/kit/hooks';
 import type { KeyBinding } from '../loopback/kit/lib/keymap';
@@ -22,6 +22,8 @@ import { applyKryptonThemePayload } from '../loopback/kit/lib/krypton-theme';
 import type { GalleryThemePayload } from '../loopback/kit/lib/krypton-theme';
 import { op, OperationError, parseStreamEvent, SessionEndedError, streamEvents } from './api';
 import type { SseMessage } from './api';
+import { attachmentsToSendParams, clipboardFiles, stageBrowserFiles } from './attachments';
+import type { WebStagedAttachment } from './attachments';
 import { Composer } from './composer';
 import { asLaneStatus, KeyHintRun, laneStatusLabel, LaneHead, RailEntry, Readout, useSpinnerTicker } from './console';
 import type { WebKeyHint } from './console';
@@ -74,6 +76,7 @@ const HINTS: readonly WebKeyHint[] = [
   { keys: ['j', 'k'], label: 'lane', keySeparator: ' / ' },
   { keys: ['b'], label: 'lane rail' },
   { keys: ['i'], label: 'write' },
+  { keys: ['u'], label: 'attach' },
   { keys: ['Enter'], label: 'send' },
   { keys: ['Esc'], label: 'leave box' },
   { keys: ['Ctrl+C'], label: 'cancel turn' },
@@ -124,6 +127,8 @@ export function HarnessWebApp(): JSX.Element {
   const transcript = useMemo(() => new TranscriptController(), []);
   const [link, setLink] = useState<Link>('connecting');
   const [draft, setDraft] = useState('');
+  const [stagedByLane, setStagedByLane] = useState<ReadonlyMap<string, readonly WebStagedAttachment[]>>(new Map());
+  const [dragOver, setDragOver] = useState(false);
   const [sending, setSending] = useState(false);
   const [sidebar, setSidebar] = useState(sidebarStored);
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
@@ -131,6 +136,10 @@ export function HarnessWebApp(): JSX.Element {
   const [diffStats, setDiffStats] = useState<ReadonlyMap<string, WorkingDiffStat | null>>(new Map());
   const { notice, show: notify } = useNotice();
   const composer = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+  const stagedByLaneRef = useRef(stagedByLane);
+  stagedByLaneRef.current = stagedByLane;
 
   // Read by async work (coalesced refreshes, the stream handler) that must see
   // the newest value, not the one captured when it started.
@@ -160,6 +169,22 @@ export function HarnessWebApp(): JSX.Element {
         harnessRef.current = harnessIds(rows);
         setLanes(rows);
         setLoaded(true);
+        const liveNames = new Set(rows.map((row) => row.displayName));
+        setStagedByLane((current) => {
+          let changed = false;
+          for (const key of current.keys()) {
+            if (!liveNames.has(key)) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) return current;
+          const pruned = new Map<string, readonly WebStagedAttachment[]>();
+          for (const [key, value] of current) {
+            if (liveNames.has(key)) pruned.set(key, value);
+          }
+          return pruned;
+        });
         const next = pickLane(rows, selectedRef.current);
         selectedRef.current = next;
         setSelected(next);
@@ -377,15 +402,97 @@ export function HarnessWebApp(): JSX.Element {
   const laneStatus = asLaneStatus(status);
   const busy = isBusy(status);
   const sendable = lane !== null && link !== 'ended' && canSend(status);
+  const attachments = selected !== null ? (stagedByLane.get(selected) ?? []) : [];
+
+  const attachFiles = useCallback(
+    async (incoming: readonly File[]): Promise<void> => {
+      if (incoming.length === 0 || !lane || !sendable) return;
+      if (lane.remote) {
+        notify('Local attachments are unavailable in a remote Harness', 'error', 5000);
+        return;
+      }
+      const target = lane.displayName;
+      const existing = stagedByLaneRef.current.get(target) ?? [];
+      const { next, warnings } = await stageBrowserFiles(existing, incoming);
+      setStagedByLane((current) => {
+        const updated = new Map(current);
+        if (next.length > 0) updated.set(target, next);
+        else updated.delete(target);
+        return updated;
+      });
+      if (warnings.length > 0) notify(warnings[0], 'error', 5000);
+    },
+    [lane, sendable, notify],
+  );
+  const attachFilesRef = useLatest(attachFiles);
+
+  const removeAttachment = useCallback((id: string): void => {
+    const target = selectedRef.current;
+    if (target === null) return;
+    setStagedByLane((current) => {
+      const existing = current.get(target);
+      if (!existing) return current;
+      const remaining = existing.filter((item) => item.id !== id);
+      const updated = new Map(current);
+      if (remaining.length > 0) updated.set(target, remaining);
+      else updated.delete(target);
+      return updated;
+    });
+  }, []);
+
+  const clearAttachments = useCallback((): void => {
+    const target = selectedRef.current;
+    if (target === null) return;
+    setStagedByLane((current) => {
+      if (!current.has(target)) return current;
+      const updated = new Map(current);
+      updated.delete(target);
+      return updated;
+    });
+  }, []);
+
+  const openAttachPicker = useCallback((): boolean => {
+    if (!lane || !sendable || lane.remote) return false;
+    fileInput.current?.click();
+    return true;
+  }, [lane, sendable]);
+
+  // Allow pasting an image or file anywhere on the page (the composer textarea
+  // handles its own `onPaste`, so ignore pastes already inside an input/textarea).
+  useEffect(() => {
+    const onWindowPaste = (event: ClipboardEvent): void => {
+      const active = document.activeElement;
+      if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) return;
+      const files = clipboardFiles(event.clipboardData);
+      if (files.length === 0) return;
+      event.preventDefault();
+      void attachFilesRef.current(files);
+    };
+    window.addEventListener('paste', onWindowPaste);
+    return () => window.removeEventListener('paste', onWindowPaste);
+  }, [attachFilesRef]);
 
   const send = useCallback(async (): Promise<void> => {
     const target = selectedRef.current;
     const text = draft.trim();
-    if (target === null || !text || sending) return;
+    const staged = target !== null ? (stagedByLaneRef.current.get(target) ?? []) : [];
+    if (target === null || (!text && staged.length === 0) || sending) return;
     setSending(true);
     try {
-      const reply = await op<{ status: string; queueDepth?: number }>('lane.send', { lane: target, text });
+      const reply = await op<{ status: string; queueDepth?: number }>('lane.send', {
+        lane: target,
+        text,
+        ...attachmentsToSendParams(staged),
+      });
       setDraft('');
+      if (staged.length > 0) {
+        setStagedByLane((current) => {
+          if (!current.has(target)) return current;
+          const updated = new Map(current);
+          updated.delete(target);
+          return updated;
+        });
+      }
       if (reply.status === 'queued') notify(`Queued for ${target} (${reply.queueDepth ?? 1} waiting)`, 'info', 4000);
     } catch (error) {
       report(error);
@@ -588,8 +695,12 @@ export function HarnessWebApp(): JSX.Element {
   const bindings: KeyBinding[] = [
     { key: ['j', 'ArrowDown'], label: 'Next lane', run: () => moveLane(1) },
     { key: ['k', 'ArrowUp'], label: 'Previous lane', run: () => moveLane(-1) },
-    { key: 'Enter', label: 'Write to the selected lane', run: () => focusComposer() },
+    {
+      key: 'Enter', label: 'Write to the selected lane',
+      run: (event) => event.target instanceof Element && event.target.closest('[data-image-id]') ? false : focusComposer(),
+    },
     { key: 'i', label: 'Write a prompt', run: () => focusComposer() },
+    { key: 'u', label: 'Attach images or files', when: () => lane !== null && sendable && !lane.remote, run: openAttachPicker },
     {
       key: ['c', 'C'],
       mod: true,
@@ -609,7 +720,8 @@ export function HarnessWebApp(): JSX.Element {
       key: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Enter', 'z'],
       label: 'Move, toggle, choose, or type another answer',
       when: questionArmed,
-      run: (event) => card?.press(event.key),
+      run: (event) => (event.key === 'Enter' || event.key === ' ') && event.target instanceof Element
+        && event.target.closest('[data-image-id]') ? false : card?.press(event.key),
     },
     { key: 'x', label: 'Skip the question', when: questionArmed, run: () => card?.skip() },
     { key: 'b', label: 'Show / hide the lane rail', when: () => lane !== null, run: toggleSidebar },
@@ -636,8 +748,52 @@ export function HarnessWebApp(): JSX.Element {
       ? 'Connection to Krypton lost — retrying. If Krypton restarted, reopen with Leader W.'
       : null;
 
+  const hasDraggedFiles = (event: DragEvent<HTMLElement>): boolean =>
+    Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  const onDragEnter = (event: DragEvent<HTMLElement>): void => {
+    if (!hasDraggedFiles(event) || !lane || !sendable || lane.remote) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    setDragOver(true);
+  };
+  const onDragOver = (event: DragEvent<HTMLElement>): void => {
+    if (!hasDraggedFiles(event) || !lane || !sendable || lane.remote) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  const onDragLeave = (event: DragEvent<HTMLElement>): void => {
+    if (!dragOver) return;
+    event.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragOver(false);
+  };
+  const onDrop = (event: DragEvent<HTMLElement>): void => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDragOver(false);
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length > 0) void attachFiles(files);
+  };
+
+  const rootClass = [
+    'acp-harness',
+    'acp-harness--zen',
+    railShown ? null : 'acp-harness--left-panel-hidden',
+    dragOver ? 'acp-harness--drag-over' : null,
+    'harness-web',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div className={railShown ? 'acp-harness acp-harness--zen harness-web' : 'acp-harness acp-harness--zen acp-harness--left-panel-hidden harness-web'}>
+    <div
+      className={rootClass}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <div className="acp-harness__body">
         <div className="acp-harness__dashboard">
           {/* With no lane open the rail is the only content, so it always shows.
@@ -709,9 +865,16 @@ export function HarnessWebApp(): JSX.Element {
             busy={busy}
             running={status === 'busy' && link === 'live'}
             inputRef={composer}
+            attachments={attachments}
+            attachDisabled={lane.remote}
+            fileInputRef={fileInput}
             onDraft={setDraft}
             onSend={(): void => void send()}
             onCancel={(): void => void cancel()}
+            onAttachFiles={(files): void => void attachFiles(files)}
+            onOpenAttachPicker={(): void => void openAttachPicker()}
+            onRemoveAttachment={removeAttachment}
+            onClearAttachments={clearAttachments}
           />
         </div>
       ) : null}

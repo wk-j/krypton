@@ -16,7 +16,7 @@
 import './transcript-row.css';
 
 import { LiveComponent } from '../../../ui/component';
-import { ImageStrip, imageStripSignature } from '../image-strip';
+import { ImageStrip } from '../image-strip';
 import {
   buildRowChrome,
   installEntranceAnimation,
@@ -50,12 +50,16 @@ export abstract class TranscriptRow extends LiveComponent<RowProps> {
     }
   }
 
+  update(next: RowProps): void {
+    super.update(next);
+    this.syncImages(next);
+  }
+
   protected readDeps(next: RowProps): readonly unknown[] {
     return [
       next.streaming,
       next.item.status,
       this.labelText(next),
-      imageStripSignature(next.item),
       ...this.bodyDeps(next),
     ];
   }
@@ -81,7 +85,6 @@ export abstract class TranscriptRow extends LiveComponent<RowProps> {
     const source = sourceConnectorKey(next.item);
     if (source && this.el.dataset.sourceConnector !== source) this.el.dataset.sourceConnector = source;
     if (!source && this.el.dataset.sourceConnector) delete this.el.dataset.sourceConnector;
-    this.syncImages(next);
   }
 
   /** Extra wrapper classes this kind implies, e.g. `acp-harness__msg--usage`. */
@@ -117,7 +120,7 @@ export abstract class TranscriptRow extends LiveComponent<RowProps> {
   }
 
   /** The strip is a child component: late thumbnail state never repaints the row. */
-  private syncImages(next: RowProps): void {
+  protected syncImages(next: RowProps): void {
     if (ImageStrip.isEmpty(next.item)) {
       if (this.strip) {
         this.strip.el.remove();

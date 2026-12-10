@@ -44,11 +44,9 @@ type Load = { readonly kind: 'loading' } | { readonly kind: 'error' } | { readon
 /** Preferred section order + titles; a category not listed here still renders, after these. */
 const KNOWN_SECTIONS: readonly (readonly [id: string, title: string])[] = [
   ['memory', 'Handoff — resume documents'],
-  ['lessons', 'Lessons — global rules learned from corrections'],
   ['peering', 'Peering — inter-lane messaging'],
   ['artifacts', 'Artifacts — browser HTML views'],
   ['attention', 'Attention — human judgement queue'],
-  ['timeline', 'Timeline — project events & conflict checks'],
   ['review', 'Review — diff triage & quality matrix'],
   ['issues', 'Issues & tickets — progress tracking'],
   ['e2e', 'E2E — test adapter wiring'],

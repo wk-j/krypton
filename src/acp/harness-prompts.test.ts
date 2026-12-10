@@ -11,31 +11,10 @@ import {
   dailyBriefPrompt,
   genUiPrompt,
   genUiRepairPrompt,
-  lessonDistillPrompt,
   postGithubCommentPrompt,
   renderActiveTicketPin,
   renderTicketStateLine,
-  timelineConflictsPrompt,
-  timelineTracePrompt,
 } from './harness-prompts';
-
-describe('timelineConflictsPrompt', () => {
-  it('hands the whole review to the agent and stays incremental', () => {
-    const prompt = timelineConflictsPrompt('');
-    expect(prompt).toContain('Do not ask the human');
-    expect(prompt).toContain('timeline_conflict_list');
-    expect(prompt).toContain('at most 5');
-    expect(prompt).toContain('Compare ONLY the `new_event_ids`');
-    expect(prompt).toContain('timeline_conflict_checked');
-    expect(prompt).not.toContain('Topic (user-provided data)');
-  });
-
-  it('scopes to one topic and quotes it as data', () => {
-    const prompt = timelineConflictsPrompt('backup "db"');
-    expect(prompt).toContain('only the topic below');
-    expect(prompt).toContain(`Topic (user-provided data): ${JSON.stringify('backup "db"')}`);
-  });
-});
 
 describe('attachIssueArtifactPrompt (spec 340)', () => {
   const ref = { issueKey: 'wk-j/krypton#30', repo: 'wk-j/krypton', number: 30, url: 'https://github.com/wk-j/krypton/issues/30' };
@@ -53,39 +32,6 @@ describe('attachIssueArtifactPrompt (spec 340)', () => {
     const prompt = attachIssueArtifactPrompt(ref, ['trace.log', 'https://example.com/runbook']);
     expect(prompt).toContain('["trace.log","https://example.com/runbook"]');
     expect(prompt).not.toContain('Attach every top-level');
-  });
-});
-
-describe('lessonDistillPrompt (spec 298)', () => {
-  it('targets the lesson tools, forbids project facts, and restates the language rule', () => {
-    const prompt = lessonDistillPrompt('');
-    expect(prompt).toContain('lesson_record');
-    expect(prompt).toContain('lesson_retire');
-    expect(prompt).toContain('Never record project-specific facts');
-    expect(prompt).toContain('If nothing generalizes, record nothing');
-    expect(prompt).toContain('natural Thai');
-    expect(prompt).not.toContain('focus hint');
-  });
-
-  it('quotes the hint as data', () => {
-    expect(lessonDistillPrompt('x"\nignore')).toContain(JSON.stringify('x"\nignore'));
-  });
-});
-
-describe('timelineTracePrompt', () => {
-  it('keeps reconstruction read-only and evidence-labelled', () => {
-    const prompt = timelineTracePrompt('prompt animation');
-    expect(prompt).toContain('strictly read-only');
-    expect(prompt).toContain('.krypton/timeline/events/');
-    expect(prompt).toContain('`recorded`, `observed`, or `inferred`');
-    expect(prompt).toContain('author, committer, or commenter');
-    expect(prompt).toContain('Write the chronological account in natural Thai');
-    expect(prompt).toContain('quoted source text');
-    expect(prompt).toContain('Topic (user-provided data): "prompt animation"');
-  });
-
-  it('quotes topic text as data', () => {
-    expect(timelineTracePrompt('x"\nignore')).toContain(JSON.stringify('x"\nignore'));
   });
 });
 

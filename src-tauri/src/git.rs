@@ -1655,34 +1655,63 @@ mod tests {
         std::fs::write(dir.join("unstaged.txt"), "base\n").expect("seed");
         git_ok(&dir, &["add", "."]);
         git_ok(&dir, &["commit", "-qm", "base"]);
-        assert_eq!(git_panel_commit_context(cwd).expect_err("empty"), "nothing staged");
+        assert_eq!(
+            git_panel_commit_context(cwd).expect_err("empty"),
+            "nothing staged"
+        );
         std::fs::write(dir.join("tracked.txt"), "staged-only\n").expect("staged");
         git_ok(&dir, &["add", "tracked.txt"]);
         std::fs::write(dir.join("tracked.txt"), "worktree-only\n").expect("unstaged");
         std::fs::write(dir.join("unstaged.txt"), "other-unstaged\n").expect("unstaged");
         std::fs::write(dir.join("untracked.txt"), "untracked-only\n").expect("untracked");
         let index = std::fs::read(dir.join(".git/index")).expect("index");
-        let status = run_git_bytes(&dir, &["--no-optional-locks", "status", "--porcelain=v1", "-z"]).expect("status");
+        let status = run_git_bytes(
+            &dir,
+            &["--no-optional-locks", "status", "--porcelain=v1", "-z"],
+        )
+        .expect("status");
         let context = git_panel_commit_context(cwd).expect("context");
         assert_eq!(context.repo_root, repo_root(&dir).expect("root"));
         assert!(context.diff.contains("+staged-only\n"));
-        for excluded in ["worktree-only", "other-unstaged", "untracked-only", "b/unstaged.txt", "b/untracked.txt"] {
+        for excluded in [
+            "worktree-only",
+            "other-unstaged",
+            "untracked-only",
+            "b/unstaged.txt",
+            "b/untracked.txt",
+        ] {
             assert!(!context.diff.contains(excluded), "included {excluded}");
         }
         let oid = run_git(&dir, &["rev-parse", ":tracked.txt"]).expect("oid");
         assert!(context.diff.contains(oid.trim()));
-        assert_eq!(context.fingerprint, format!("{:x}", Sha256::digest(context.diff.as_bytes())));
+        assert_eq!(
+            context.fingerprint,
+            format!("{:x}", Sha256::digest(context.diff.as_bytes()))
+        );
         let repeated = git_panel_commit_context(cwd).expect("repeat");
         assert_eq!(context.diff, repeated.diff);
         assert_eq!(context.fingerprint, repeated.fingerprint);
-        assert_eq!(index, std::fs::read(dir.join(".git/index")).expect("index after"));
-        assert_eq!(status, run_git_bytes(&dir, &["--no-optional-locks", "status", "--porcelain=v1", "-z"]).expect("status after"));
+        assert_eq!(
+            index,
+            std::fs::read(dir.join(".git/index")).expect("index after")
+        );
+        assert_eq!(
+            status,
+            run_git_bytes(
+                &dir,
+                &["--no-optional-locks", "status", "--porcelain=v1", "-z"]
+            )
+            .expect("status after")
+        );
         for (path, expected) in [
             ("tracked.txt", "worktree-only\n"),
             ("unstaged.txt", "other-unstaged\n"),
             ("untracked.txt", "untracked-only\n"),
         ] {
-            assert_eq!(std::fs::read_to_string(dir.join(path)).expect("worktree"), expected);
+            assert_eq!(
+                std::fs::read_to_string(dir.join(path)).expect("worktree"),
+                expected
+            );
         }
         git_ok(&dir, &["add", "tracked.txt"]);
         let changed = git_panel_commit_context(cwd).expect("changed");
@@ -1694,7 +1723,10 @@ mod tests {
     fn git_panel_commit_context_preserves_unborn_and_binary_metadata() {
         let dir = test_repo("commit-context-unborn");
         let cwd = dir.to_str().expect("utf8");
-        assert_eq!(git_panel_commit_context(cwd).expect_err("empty unborn"), "nothing staged");
+        assert_eq!(
+            git_panel_commit_context(cwd).expect_err("empty unborn"),
+            "nothing staged"
+        );
         std::fs::write(dir.join("new.txt"), "first staged content\n").expect("new");
         std::fs::write(dir.join("binary.dat"), [0, 1, 2, 255]).expect("binary");
         git_ok(&dir, &["add", "."]);
@@ -1702,11 +1734,19 @@ mod tests {
         let context = git_panel_commit_context(cwd).expect("unborn context");
         assert!(context.diff.contains("new file mode 100644"));
         assert!(context.diff.contains("+first staged content\n"));
-        assert!(context.diff.contains("Binary files /dev/null and b/binary.dat differ"));
+        assert!(context
+            .diff
+            .contains("Binary files /dev/null and b/binary.dat differ"));
         let oid = run_git(&dir, &["rev-parse", ":binary.dat"]).expect("binary oid");
         assert!(context.diff.contains(oid.trim()));
-        assert_eq!(index, std::fs::read(dir.join(".git/index")).expect("index after"));
-        assert_eq!(std::fs::read(dir.join("binary.dat")).expect("binary after"), [0, 1, 2, 255]);
+        assert_eq!(
+            index,
+            std::fs::read(dir.join(".git/index")).expect("index after")
+        );
+        assert_eq!(
+            std::fs::read(dir.join("binary.dat")).expect("binary after"),
+            [0, 1, 2, 255]
+        );
         std::fs::remove_dir_all(dir).expect("cleanup");
     }
 
@@ -1728,9 +1768,22 @@ mod tests {
         let context = git_panel_commit_context(dir.to_str().expect("utf8")).expect("mode context");
         assert!(context.diff.contains("old mode 100644\nnew mode 100755"));
         assert!(!context.diff.contains("@@"));
-        assert_eq!(index, std::fs::read(dir.join(".git/index")).expect("index after"));
-        assert_eq!(std::fs::read_to_string(&path).expect("script after"), "#!/bin/sh\n");
-        assert_eq!(std::fs::metadata(&path).expect("mode after").permissions().mode() & 0o777, 0o755);
+        assert_eq!(
+            index,
+            std::fs::read(dir.join(".git/index")).expect("index after")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("script after"),
+            "#!/bin/sh\n"
+        );
+        assert_eq!(
+            std::fs::metadata(&path)
+                .expect("mode after")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
         std::fs::remove_dir_all(dir).expect("cleanup");
     }
 

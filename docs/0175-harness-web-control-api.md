@@ -4,7 +4,10 @@
 > Date: 2026-06-26
 > Milestone: M-ACP — Harness convergence
 > Amended by: spec 268 — authenticated `ticket.active { lane }` returns the
-> selected lane's harness-local active Ticket Panel snapshot.
+> selected lane's harness-local active Ticket Panel snapshot; spec 415 — `lane.send`
+> accepts optional `images` (max 4, PNG/JPEG/GIF/WebP, 5 MiB each) and `files`
+> (max 4, 5 MiB each, 24 MiB total; 32 MiB body cap on `/control/v1/operations`),
+> materialized into private `/tmp` directories in Rust before dispatching to the frontend.
 
 ## Trusted Live Assist adapter (spec 208)
 
@@ -177,7 +180,7 @@ export function publishControlEvent(e: {
 - **Spec 412 additions** (read-only, API stays 1.x): `lane.items {lane, limit?}`
   (1–300, default 120) returns `{items, live, truncated}` — the newest
   transcript items through an explicit field allowlist
-  (`src/acp/control-transcript-items.ts`: no cached HTML, images, local paths,
+  (`src/acp/control-transcript-items.ts`: no cached HTML, image bytes, local image paths,
   GenUI or view state; text clipped to 64 KiB, tool output to 32 KiB, the reply
   to 2 MiB) plus the ids still taking chunks. `app.theme` returns the resolved
   theme and `[font]` (the component gallery's `theme.json` payload), answered by
@@ -190,6 +193,14 @@ export function publishControlEvent(e: {
   it holds (`replyFromAnswers` in `src/acp/ask-user-question.ts`) and resolves
   it as the desktop card would. It returns `{answered, requestId, decision}`.
   Errors: `question_not_found`, `conflict` (not the head) and `invalid_request`.
+- **Spec 417 additions** (read-only, API stays 1.x): `lane.items` adds path-free
+  `imagePreviews` descriptors. `lane.image {lane, itemId, imageId, contentId, offset}`
+  returns `{imageId, contentId, mimeType, totalBytes, offset, data}` with base64 of
+  at most 256 KiB of an already-retained raster Blob (10 MiB maximum per image).
+  The operation never accepts a path/URL, reads a file, or reloads released
+  desktop content. Invalid fields/offsets return `invalid_request`; missing,
+  released, or redacted content returns `not_found`; changed revisions return
+  `conflict`. Ownership and revision are checked again after the async read.
 
 ### Streaming semantics (client contract)
 

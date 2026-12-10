@@ -1,12 +1,12 @@
 // Spec 412 — `lane.items`: the lane's transcript items as Harness Web renders
 // them with the desktop row components. The wire item is built FIELD BY FIELD
-// from an explicit allowlist (ADR-0034): no cached HTML, no images or local
-// paths, no GenUI, no view state. A field added to `HarnessTranscriptItem`
+// from an explicit allowlist (ADR-0034): no cached HTML, desktop image objects,
+// local image paths, GenUI, or view state. A field added to `HarnessTranscriptItem`
 // fails type-checking below until it is projected or excluded on purpose.
 // Pure: no Tauri, no DOM.
 
 import { TOOL_DETAIL_TEXT_LIMIT } from './control-tool-detail';
-import type { HarnessTranscriptItem, ToolPayload } from './harness-view-types';
+import type { HarnessImage, HarnessTranscriptItem, ToolPayload } from './harness-view-types';
 
 /** Per text field; the head is kept. */
 export const ITEM_TEXT_LIMIT = 64 * 1024;
@@ -21,6 +21,7 @@ export const PROJECTED_FIELDS = [
   'fsActivity', 'fsReview', 'interLane', 'providerError', 'usage',
   'notice', 'systemCommand', 'telegramProvenance', 'replyingToLaneMail',
   'artifact', 'review', 'resources', 'resourceOverflow',
+  'attachments',                                         // spec 415: path-free, byte-free user prompt summaries
   'followUps',                                           // spec 323 rail; the hint label is local state
 ] as const satisfies readonly (keyof HarnessTranscriptItem)[];
 
@@ -39,7 +40,18 @@ type Unlisted = Exclude<keyof HarnessTranscriptItem, (typeof PROJECTED_FIELDS)[n
 const EVERY_FIELD_LISTED: [Unlisted] extends [never] ? true : Unlisted = true;
 void EVERY_FIELD_LISTED;
 
-export type WireItem = Pick<HarnessTranscriptItem, (typeof PROJECTED_FIELDS)[number]>;
+export interface WireImagePreview {
+  readonly imageId: string;
+  readonly contentId: string | null;
+  readonly state: HarnessImage['state'];
+  readonly mimeType: HarnessImage['mimeType'];
+  readonly bytes: number;
+  readonly source: HarnessImage['source'];
+}
+
+export type WireItem = Pick<HarnessTranscriptItem, (typeof PROJECTED_FIELDS)[number]> & {
+  imagePreviews?: readonly WireImagePreview[];
+};
 
 export interface LaneItemsReply {
   /** Oldest → newest. */
@@ -112,6 +124,24 @@ export function projectItem(item: HarnessTranscriptItem): WireItem {
   if (item.review) out.review = item.review;
   if (item.resources) out.resources = item.resources;
   if (item.resourceOverflow !== undefined) out.resourceOverflow = item.resourceOverflow;
+  if (item.attachments && item.attachments.length > 0) {
+    out.attachments = item.attachments.map((att) => ({
+      kind: att.kind,
+      name: head(att.name, 120),
+      mimeType: head(att.mimeType, 120),
+      bytes: att.bytes,
+    }));
+  }
+  if (!item.tool?.artifactRedaction && item.images && item.images.length > 0) {
+    out.imagePreviews = item.images.map((image): WireImagePreview => ({
+      imageId: image.imageId,
+      contentId: image.contentId,
+      state: image.state,
+      mimeType: image.mimeType,
+      bytes: image.bytes,
+      source: image.source,
+    }));
+  }
   if (item.followUps) {
     // The hint label belongs to the desktop's open-hint layer, never the wire.
     out.followUps = item.followUps.map((action) => ({

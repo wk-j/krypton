@@ -175,17 +175,15 @@ describe('InterLaneCoordinator.deliverRedirect lesson nudge (spec 298)', () => {
     };
   }
 
-  it('appends the lesson_record nudge only when asked', () => {
+  it('delivers the redirect message without lesson nudges', () => {
     const host = makeHost();
     const coordinator = new InterLaneCoordinator(new LaneBus(), host);
 
     expect(coordinator.deliverRedirect('claude-1', 'use the other API')).toEqual({ delivered: true });
-    expect(coordinator.deliverRedirect('claude-1', 'and keep it small', true)).toEqual({ delivered: true });
 
     const texts = host.prompts.map((p) => p.text).join('\n---\n');
     expect(texts).toContain('use the other API');
-    expect(texts).toContain('and keep it small');
-    expect(texts.match(/lesson_record/g)).toHaveLength(1);
+    expect(texts).not.toContain('lesson_record');
   });
 });
 

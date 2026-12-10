@@ -84,6 +84,9 @@ export async function op<T>(operation: string, params: Record<string, unknown> =
   try {
     reply = (await response.json()) as ControlReply<T>;
   } catch {
+    if (response.status === 413) {
+      throw new OperationError('payload_too_large', 'Attachments exceed the 32 MB request limit', false);
+    }
     throw new OperationError('bad_reply', `HTTP ${response.status} without a control reply`, true);
   }
   if (reply.error) throw new OperationError(reply.error.code, reply.error.message, reply.error.retryable);

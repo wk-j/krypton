@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createPathImage } from '../../harness-images';
 import { GuardianReviewRow } from './index';
 import { rowKindFor } from '../transcript/rows';
 import type { RowProps } from '../transcript-row';
@@ -26,6 +27,26 @@ const reviewing: GuardianReviewPayload = {
 };
 
 describe('GuardianReviewRow', () => {
+  it('keeps sealed review content frozen while synchronizing late images', () => {
+    const next = props({ ...reviewing, outcome: 'approved' }, 'completed');
+    const image = createPathImage(next.item.id, 'tool', '/tmp/review.png', 'explicit');
+    next.item.images = [image];
+    const row = new GuardianReviewRow(next);
+    row.update(next);
+    const body = row.el.querySelector('.acp-harness__msg-body')!;
+    const observer = new MutationObserver(() => undefined);
+    observer.observe(row.el, { subtree: true, childList: true, attributes: true, characterData: true });
+    for (const state of ['live', 'released', 'loading'] as const) {
+      image.state = state;
+      image.objectUrl = state === 'live' ? 'blob:review' : null;
+      row.update(next);
+      expect(observer.takeRecords().filter((record) => body.contains(record.target) || record.target === row.el)).toHaveLength(0);
+      expect(row.el.querySelector(`.acp-harness__image-${state === 'live' ? 'thumb' : `tile--${state}`}`)).not.toBeNull();
+    }
+    observer.disconnect();
+    row.dispose();
+  });
+
   it('routes to its own row and updates the same nodes through completion', () => {
     const row = new GuardianReviewRow(props(reviewing));
     row.update(props(reviewing));

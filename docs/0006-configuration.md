@@ -269,7 +269,7 @@ port = 8767   # loopback port for the page; busy → ephemeral; 0 = always ephem
 
 # --- Xenon resource server (spec 212) ---
 # Where `#push` publishes harness-generated resources (reviews, analyses,
-# artifacts, docs, attention flags, daily notes, recorded timeline events). Publishing is explicit
+# artifacts, docs, attention flags, daily notes, handoffs). Publishing is explicit
 # except for the opt-in review and attention triggers documented below. The
 # bearer token is NOT configured here: it lives in the operating-system
 # credential vault, written by pasting it into Krypton once.
@@ -283,7 +283,7 @@ base_url = ""
 # server addresses projects with one, so a "/" is replaced with "-".
 project = ""
 # Which kinds a bare `#push` covers. Empty = all of them.
-# One of: review, analysis, artifact, doc, attention, daily, timeline, handoff.
+# One of: review, analysis, artifact, doc, attention, daily, handoff.
 #
 # Listing "review" ALSO publishes a Review Board when it is first registered.
 # Listing "attention" ALSO publishes a flag when a lane raises it, because the
@@ -362,9 +362,7 @@ model = "gpt-6.1-sol[high]"  # "" = backend default
 mode = "workspace-write"     # session mode forced on the job; "" = backend default
 parallel = 2                 # jobs at once (1–4); the rest wait FIFO
 
-# Timeline automatic recording is a per-project runtime setting, not TOML.
-# Use #timeline auto [on|off]; see "Timeline Automatic Recording" below.
-# Retired [typesafe] / [typesafe.timeline_topics] keys are ignored.
+# Retired [typesafe], [typesafe.timeline_topics], and [acp_harness].lessons keys are ignored.
 
 # Telegram Harness Controller is intentionally NOT configured here. Krypton's
 # Settings view owns ~/.config/krypton/telegram.toml, while the Bot API token
@@ -443,7 +441,6 @@ composer_bloom = true          # fading letter afterimage on the prompt (spec 25
 composer_bloom_ms = 320        # afterimage duration in ms (180–700)
 composer_bloom_trail = 5       # visible graphemes that flash on one paste (1–12)
 word_autocomplete = true       # ghost-text word completion in the composer (spec 285)
-lessons = true                 # global lane lessons: policy block, lesson_* tools, nudges (spec 298)
 
 # Cheap-model turn sidecar (spec 306). Off by default: it runs through an ACP
 # backend subprocess (no API key, the CLI's own login) and spends the same
@@ -640,44 +637,9 @@ A finished command whose output is a unified diff gets a native card over its ro
 
 Edits apply on **Reload Config** to the next finished command. In fish panes, `enabled = true` also loads Krypton's pager hints (spec 353): for the run of a plain `git diff`, `GIT_PAGER=cat` keeps the diff out of less/delta, so the whole diff is in the terminal for the card. Raw then shows git's own coloured diff. The hints follow `enabled` only for panes opened after the change.
 
-### Timeline Automatic Recording
+### Retired Timeline & Global Lessons
 
-Timeline is managed by the working local MCP-capable lane, not a separate
-semantic service ([spec 316](0316-llm-managed-timeline.md)). It needs no
-additional API key or model configuration. `#timeline auto` reports the
-per-project setting; `#timeline auto on` / `off` changes it. It defaults off
-(manual mode, [spec 356](0356-timeline-manual-mode.md)); `#timeline auto on`
-turns on automatic recording.
-
-This is persisted outside TOML in the gitignored
-`.krypton/timeline/settings.json`. The file exists only after `#timeline auto`
-on/off or a schema 1 migration; without it the project is in manual mode, and a
-stored value is kept as is. After `#timeline auto on`:
-
-```json
-{ "schema": 2, "automaticRecording": true }
-```
-
-The native DTO is `TimelineSettings { automaticRecording: boolean }`, accessed
-through `timeline_settings` / `timeline_set_enabled`; `timeline_pending_count`
-supplies nonvisual legacy migration state. Reading schema 1 settings migrates
-`automaticSuggestions` to schema 2 `automaticRecording` atomically while
-preserving the old value, including false. Event records remain schema 1.
-Off is manual mode: the lane calls Timeline tools only when the human's current
-message or a `#timeline` command asks, `timeline_record` requires a
-`user_request_excerpt` quoting that request (checked, never stored), and the
-legacy backlog line is not sent, so `timeline_pending_resolve` runs only on
-request. Off never deletes history. There is no fallback capture form, human
-queue or extra model turn. Explicit read-only work cannot mutate Timeline, and
-Remote/Pi lanes without project-backed tools do not access local storage.
-
-The former `[typesafe]` and `[typesafe.timeline_topics]` configuration,
-topic-choice UI, transport, footer counter and Profiler metrics are retired.
-Old TOML sections are accepted as unknown configuration and ignored; they do
-not enable a service or require credentials. No live semantic dependency
-remains. Rebuilt hosts and normally reconnected lanes must expose the new
-MCP contract before existing backlog can be processed; the setting itself
-does not start a migration turn or prove any production candidates migrated.
+The Timeline subsystem (`timeline_*` MCP tools, `#timeline`, `/timeline` loopback page, and Xenon `timeline` publishing) and Global Lessons (`lesson_*` MCP tools, `#lesson`/`#lessons`, `lessons.open`, and `[acp_harness].lessons`) were removed in [spec 416](0416-remove-timeline-and-lessons.md). Any existing `~/.config/krypton/lessons/` or `.krypton/timeline/` files on disk are left untouched, and old `[acp_harness] lessons = ...`, `[typesafe]`, and `[typesafe.timeline_topics]` TOML entries are silently ignored.
 
 ### ACP Agent Backends
 
@@ -800,7 +762,6 @@ See `docs/0069-acp-agent-support.md` for the original ACP design, `docs/0084-acp
 | `[acp_harness]` | `composer_bloom_ms` | int | `320` | Afterimage duration in milliseconds, clamped to 180–700 |
 | `[acp_harness]` | `composer_bloom_trail` | int | `5` | How many inserted visible graphemes receive an afterimage on one paste, clamped to 1–12 |
 | `[acp_harness]` | `word_autocomplete` | bool | `true` | Show predicted word completions as composer ghost text (`Tab` accepts + space, `→` accepts) (spec 285). Prompts from every lane are still logged to `~/.config/krypton/harness-prompt-history.db` when `false`. Applies on Reload Config. |
-| `[acp_harness]` | `lessons` | bool | `true` | Global lane lessons (spec 298). Lessons live in `~/.config/krypton/lessons/` (one `<slug>.md` each, plus a generated `INDEX.md` and `retired/`) and are injected into the policy of every lane in every project. `false` removes the policy block, hides `lesson_record` / `lesson_retire` from `tools/list`, drops the correction nudges, and disables `#lesson`. The files are left untouched. Applies on Reload Config. |
 | `[[acp_harness.remote_profiles]]` | `name` | string | — | Unique picker label for an SSH Harness target |
 | `[[acp_harness.remote_profiles]]` | `host` | string | — | OpenSSH host alias; user, port, identity and ProxyJump remain in `~/.ssh/config` |
 | `[[acp_harness.remote_profiles]]` | `project_dir` | absolute path | — | Remote project root sent through the runtime protocol, never a shell command |
@@ -1068,7 +1029,7 @@ browser surface and the hurl/termctrl/acp-wire viewers.
 | `[xenon]` | `enabled` | bool | `false` | Master switch for publishing to a Xenon resource server. While false, `#push` is inert. See doc 212 |
 | `[xenon]` | `base_url` | string | `""` | Xenon server root, e.g. `https://xenon.example.com`. Empty = unconfigured |
 | `[xenon]` | `project` | string | `""` | Project slug override. Empty derives `<owner>.<repo>` from the git remote, else a path-derived name. Single path segment only |
-| `[xenon]` | `auto_push` | string[] | `[]` | Kinds a bare `#push` covers (`review`, `analysis`, `artifact`, `doc`, `attention`, `daily`, `timeline`, `handoff`). Empty = all. Listing `review` also publishes a Board on first registration; listing `attention` publishes a flag when raised; listing `handoff` publishes a handoff on each write (spec 293). Later review edits/responses and all other kinds remain manual. Listing `timeline` only includes recorded events in an explicit bare `#push`; legacy intake and resolution receipts remain local. `#resume` pulls handoffs from Xenon when enabled (token needs `resource:read`) |
+| `[xenon]` | `auto_push` | string[] | `[]` | Kinds a bare `#push` covers (`review`, `analysis`, `artifact`, `doc`, `attention`, `daily`, `handoff`). Empty = all. Listing `review` also publishes a Board on first registration; listing `attention` publishes a flag when raised; listing `handoff` publishes a handoff on each write (spec 293). Later review edits/responses and all other kinds remain manual. `#resume` pulls handoffs from Xenon when enabled (token needs `resource:read`) |
 | `[xenon]` | `probe_interval_secs` | integer | `60` | Cadence of the workspace footer's backend-link probe (spec 213). `0` disables the interval; the segment then updates only on `⌘P X` and after a `#push`. Hot-reloaded with the rest of `[xenon]` |
 
 | `[usage_log]` | `enabled` | bool | `true` | Record one row per completed prompt turn to `.krypton/usage/<date>.jsonl`. See doc 214 |

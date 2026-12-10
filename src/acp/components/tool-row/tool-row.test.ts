@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createPathImage } from '../../harness-images';
 import { ToolRow } from './index';
 import { tickAllSpinners } from '../spinner';
 import type { RowProps } from '../transcript-row';
@@ -90,6 +91,23 @@ function agent(over: Partial<SubagentEntry> = {}): SubagentEntry {
 }
 
 describe('ToolRow head', () => {
+  it('updates terminal image children without repainting the sealed tool body or wrapper', () => {
+    const next = props(payload({ status: 'completed' }));
+    const image = createPathImage(next.item.id, 'tool', '/tmp/result.png', 'explicit');
+    next.item.images = [image];
+    const row = new ToolRow(next);
+    row.update(next);
+    const body = row.el.querySelector('.acp-harness__msg-body')!;
+    for (const state of ['live', 'released', 'loading'] as const) {
+      image.state = state;
+      image.objectUrl = state === 'live' ? 'blob:tool-preview' : null;
+      const changes = records(row.el, () => row.update(next));
+      expect(changes.filter((record) => body.contains(record.target) || record.target === row.el)).toHaveLength(0);
+      expect(row.el.querySelector(`.acp-harness__image-${state === 'live' ? 'thumb' : `tile--${state}`}`)).not.toBeNull();
+    }
+    row.dispose();
+  });
+
   it('emits the kind chip with its LED inside, then subject and timer, in order', () => {
     const tool = payload({ startedAt: 1000, endedAt: 1400, status: 'completed', glyph: '\u2713' });
     const row = new ToolRow(props(tool));

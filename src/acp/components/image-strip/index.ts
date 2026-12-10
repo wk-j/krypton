@@ -27,10 +27,10 @@ export function visibleStripImages(item: HarnessTranscriptItem): readonly Harnes
   );
 }
 
-/** Identity of everything the strip paints, for the owner's dep tuple. */
+/** Identity of everything the strip paints, for its own dep tuple. */
 export function imageStripSignature(item: HarnessTranscriptItem): string {
   const images = visibleStripImages(item)
-    .map((image) => `${image.imageId}:${image.state}:${image.hintLabel ?? ''}:${image.objectUrl ?? ''}`)
+    .map((image) => `${image.imageId}:${image.state}:${image.hintLabel ?? ''}:${image.objectUrl ?? ''}:${image.label}:${image.bytes}:${image.path ?? ''}:${image.origin}:${image.mimeType ?? ''}:${image.rejectReason ?? ''}`)
     .join(',');
   return `${images}|${item.imageOverflow ?? 0}`;
 }
@@ -89,6 +89,7 @@ function liveThumb(image: HarnessImage): HTMLElement {
     class: ['acp-harness__image-thumb', image.hintLabel ? 'acp-harness__image-thumb--hinted' : null],
     data: { 'image-id': image.imageId },
     title: image.path ?? image.label,
+    attrs: { role: 'button', tabindex: '0', 'aria-label': `Open image ${image.label}` },
   });
   const img = el('img', { attrs: { src: image.objectUrl ?? '', alt: image.label, decoding: 'async', loading: 'lazy' } });
   const caption = el('figcaption', { text: `${image.label} · ${formatImageBytes(image.bytes)}` });
@@ -106,6 +107,9 @@ function stateTile(image: HarnessImage): HTMLElement {
   });
   if (image.state === 'released' && image.origin === 'path') {
     tile.dataset.imageId = image.imageId;
+    tile.setAttribute('role', 'button');
+    tile.setAttribute('tabindex', '0');
+    tile.setAttribute('aria-label', `Reload image ${image.label}`);
     if (image.hintLabel) {
       tile.appendChild(el('span', { class: 'acp-harness__image-hint', text: image.hintLabel }));
     }

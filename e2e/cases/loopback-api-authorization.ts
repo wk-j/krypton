@@ -167,24 +167,24 @@ export async function execute({ run, params }: CaseContext): Promise<void> {
     'cors-control',
     { ...controlPreflight.check, expected: 'access-control-allow-origin absent', actual: controlPreflight.headers.get('access-control-allow-origin') ?? 'access-control-allow-origin absent' },
   );
-  const docFeedback = `${loopback.url}/doc-feedback?harness=krypton-e2e-none&path=README.md`;
-  const loopbackPreflight = await preflight(docFeedback, 'doc-feedback-preflight-foreign-origin');
+  const docArtifact = `${loopback.url}/doc-artifact?harness=krypton-e2e-none&path=README.md`;
+  const loopbackPreflight = await preflight(docArtifact, 'doc-artifact-preflight-foreign-origin');
   run.check(
     'cross-origin',
-    'loopback server grants no CORS to a foreign origin on /doc-feedback',
+    'loopback server grants no CORS to a foreign origin on /doc-artifact',
     !loopbackPreflight.headers.has('access-control-allow-origin'),
     `status ${loopbackPreflight.status}, access-control-allow-origin ${loopbackPreflight.headers.get('access-control-allow-origin') ?? '(absent)'}`,
     'cors-loopback',
     { ...loopbackPreflight.check, expected: 'access-control-allow-origin absent', actual: loopbackPreflight.headers.get('access-control-allow-origin') ?? 'access-control-allow-origin absent' },
   );
-  const simplePost = await http(run, 'doc-feedback-cross-site-simple-post', docFeedback, {
+  const simplePost = await http(run, 'doc-artifact-cross-site-simple-post', docArtifact, {
     method: 'POST',
     headers: { 'content-type': 'text/plain', origin: FOREIGN_ORIGIN },
-    body: JSON.stringify({ batchId: `e2e-${run.runId}`, comments: [] }),
+    body: JSON.stringify({ batchId: `e2e-${run.runId}`, title: 'e2e' }),
   });
   run.check(
     'cross-origin',
-    'a cross-site text/plain POST to the tokenless /doc-feedback is refused with 415 before any lane',
+    'a cross-site text/plain POST to the tokenless /doc-artifact is refused with 415 before any lane',
     simplePost.status === 415,
     `status ${simplePost.status}`,
     'json-only',
@@ -207,15 +207,6 @@ export async function execute({ run, params }: CaseContext): Promise<void> {
   for (const [step, path, label] of capabilityRoutes) {
     expectHiddenCapability(run, label, await http(run, `forged-${step}`, `${loopback.url}${path}`));
   }
-  expectHiddenCapability(
-    run,
-    'POST /artifact/feedback/<forged> → 404, no feedback reaches a lane',
-    await http(run, 'forged-artifact-feedback', `${loopback.url}/artifact/feedback/${token}`, {
-      method: 'POST',
-      headers: json,
-      body: JSON.stringify({ batchId: `e2e-${run.runId}`, comments: [] }),
-    }),
-  );
 
   // Both servers bind 127.0.0.1 only: the boundary for every tokenless route.
   const external = externalIPv4();

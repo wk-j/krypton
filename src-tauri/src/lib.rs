@@ -19,7 +19,6 @@ pub mod hurl;
 mod inline_remote;
 pub mod journal;
 pub mod knowledge;
-pub mod lessons;
 pub mod live_assist;
 mod live_voice;
 mod loopback_app;
@@ -44,8 +43,6 @@ pub mod telegram;
 pub mod termctrl_monitor;
 pub mod theme;
 pub mod ticket_bundle;
-pub mod timeline;
-pub mod timeline_conflicts;
 mod trail;
 pub mod usage;
 pub mod usage_log;
@@ -235,7 +232,6 @@ pub fn run() {
             commands::set_theme,
             commands::reload_config,
             commands::open_url,
-            commands::list_lessons,
             commands::acp_wire_set_mode,
             commands::acp_wire_clear,
             commands::get_acp_wire_url,
@@ -335,11 +331,9 @@ pub fn run() {
             ticket_bundle::acp_update_ticket_github,
             ticket_bundle::acp_record_ticket_action,
             ticket_bundle::acp_set_ticket_worker,
-            timeline::timeline_settings,
-            timeline::timeline_set_enabled,
-            timeline::timeline_pending_count,
             commands::save_temp_image,
             commands::read_image_file,
+            commands::read_staged_attachment_text,
             commands::capture_screen,
             commands::get_env_var,
             commands::run_command,

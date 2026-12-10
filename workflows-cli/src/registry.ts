@@ -11,7 +11,6 @@ import {
   portableResumePrompt,
   postGithubCommentPrompt,
   tagGithubIssuePrompt,
-  timelineTracePrompt,
   wikiIngestPrompt,
   wikiRecallPrompt,
 } from '../../src/workflows/prompts';
@@ -84,17 +83,6 @@ export const WORKFLOWS: readonly Workflow[] = [
       const sha = one(args, '<sha> --repo <name> --output <path>');
       if (!/^[a-f0-9]{7,40}$/i.test(sha)) throw new CliError('INVALID_ARGUMENT', 'Commit ID must be 7–40 hexadecimal characters');
       return learnCommitPrompt({ sha, repo: requiredFlag(args, 'repo'), path: requiredFlag(args, 'output') }, PORTABLE);
-    },
-  },
-  {
-    name: 'timeline', summary: 'Trace project history with evidence', args: 'trace <topic>',
-    flags: [], prerequisites: ['Git checkout and repository read access'], effects: ['read-only'],
-    adaptations: ['Missing .krypton/timeline/events/ records are evidence gaps, not a setup failure.'],
-    render(args): string {
-      requireCount(args.positional, 2, 2, 'trace <topic>');
-      if (args.positional[0] !== 'trace') throw new CliError('INVALID_ARGUMENT', 'Only timeline trace is portable');
-      return timelineTracePrompt(args.positional[1]) +
-        '\nIf .krypton/timeline/events/ is absent, state that evidence gap and use the smallest relevant Git/code/docs history.';
     },
   },
   {
@@ -191,8 +179,6 @@ export const EXCLUSIONS: Readonly<Record<string, string>> = {
   commands: 'Use kwf list or kwf show instead',
   tools: 'Krypton tool reference',
   telegram: 'Krypton controller settings',
-  lesson: 'Krypton global lesson storage tools',
-  lessons: 'Krypton global lesson index',
   draw: 'External tldraw app integration deferred in v1',
   ui: 'Krypton interactive UI renderer',
   review: 'Requires Krypton peer messaging and reviewer runtime',

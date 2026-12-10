@@ -16,7 +16,7 @@ export type { Column, DataTableOptions } from './data-table';
 export { EmptyState } from './empty-state';
 export type { EmptyStateProps } from './empty-state';
 export { FeedbackOverlay } from './feedback-overlay';
-export type { DocPin, FeedbackOverlayProps } from './feedback-overlay';
+export type { FeedbackOverlayProps } from './feedback-overlay';
 export { Island } from './island';
 export type { IslandProps } from './island';
 export { KbdHints } from './kbd-hints';

@@ -208,8 +208,8 @@ Fixtures live in `src/loopback/surfaces/e2e/fixtures/`: the parsed map JSON plus
 - **Map:**
   - Actors `lan`, `web`, `local`.
   - Gates `bind-control`, `cors-control`, `bearer`, `lane-capability` (group `control`), and `bind-loopback`, `cors-loopback`, `json-only`, `capability-token` (group `loopback`).
-  - Boxes `control-handlers`, `computer-handlers`, `doc-feedback`, `token-pages`.
-  - Edges: `lan --x bind-*`; `web` → `cors-control`; `web` → `cors-loopback` → `json-only` → `doc-feedback`; `local` → `bearer` → `control-handlers`; `bearer` → `lane-capability` → `computer-handlers`; `local` → `capability-token` → `token-pages`.
+  - Boxes `control-handlers`, `computer-handlers`, `doc-artifact`, `token-pages`. (`doc-artifact` was `doc-feedback` until spec 418 removed that route.)
+  - Edges: `lan --x bind-*`; `web` → `cors-control`; `web` → `cors-loopback` → `json-only` → `doc-artifact`; `local` → `bearer` → `control-handlers`; `bearer` → `lane-capability` → `computer-handlers`; `local` → `capability-token` → `token-pages`.
 - **`at`:** the positive control → `control-handlers`; 6 bearer rejections → `bearer`; 3 → `lane-capability`; CORS → `cors-control` / `cors-loopback`; 415 → `json-only`; 9 tokens → `capability-token`; exposure → `bind-control` / `bind-loopback`.
 - **Pins:**
   - P1 `control API bearer@control-handlers` ✓×1
@@ -222,7 +222,7 @@ Fixtures live in `src/loopback/surfaces/e2e/fixtures/`: the parsed map JSON plus
   - P8 `network exposure@bind-control` ✓×1
   - P9 `network exposure@bind-loopback` ✓×1
 - **Unplaced:** 2 (precondition).
-- **Idle:** exactly `computer-handlers`, `doc-feedback`, `token-pages`: the gates are tested only from the refusing side.
+- **Idle:** exactly `computer-handlers`, `doc-artifact`, `token-pages`: the gates are tested only from the refusing side.
 
 **C: `control-api-roundtrip`, PASS `20261023T172243445Z` and a synthetic FAIL.** Also the real map `e2e/maps/control-api.toml`.
 

@@ -1,6 +1,6 @@
 # Docs Browser Inline Feedback — Implementation Spec
 
-> Status: Implemented (Q1=A tokenless · Q2=active lane · Q3=include live-reload)
+> Status: Removed by [spec 418](./0418-remove-html-inspect-picker.md) (2026-12-10). The `/doc` passage picker, comment pins, composer and `POST /doc-feedback` are gone. Kept from this spec: the `/doc-state` live reload. The design below is history. (Was: Implemented — Q1=A tokenless · Q2=active lane · Q3=include live-reload.)
 > Date: 2026-06-22
 > Milestone: ACP Harness — observability
 > Builds on: `docs/0149-artifact-inline-feedback.md` (the browser→lane feedback channel this generalizes), `docs/0171-docs-browser.md` (the read-only loopback markdown surface), `docs/adr/0010-docs-browser-serves-repo-markdown-over-tokenless-loopback.md` (amended here)

@@ -53,9 +53,9 @@ const TOOLS: ToolDescriptor[] = [
     },
   },
   {
-    name: 'timeline_list',
-    category: 'timeline',
-    description: 'List recorded project events.',
+    name: 'attention_flag',
+    category: 'attention',
+    description: 'Raise an item for human judgement.',
     inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 } } },
   },
   {
@@ -74,7 +74,7 @@ const TOOLS: ToolDescriptor[] = [
 describe('toolSections', () => {
   it('keeps the preferred order and appends unknown categories', () => {
     const sections = toolSections(TOOLS);
-    expect(sections.map((s) => s.id)).toEqual(['memory', 'peering', 'timeline', 'review', 'e2e', 'brand-new']);
+    expect(sections.map((s) => s.id)).toEqual(['memory', 'peering', 'attention', 'review', 'e2e', 'brand-new']);
     expect(sections[sections.length - 1].title).toBe('brand-new');
   });
 });
@@ -105,7 +105,7 @@ describe('ToolsPage', () => {
     expect(cards.map((c) => c.querySelector('.lb-tools__name')?.textContent)).toEqual([
       'handoff_set',
       'peer_list',
-      'timeline_list',
+      'attention_flag',
       'mark_review_priority',
       'e2e_adapter_check',
       'future_tool',
@@ -113,7 +113,7 @@ describe('ToolsPage', () => {
     // The category is a text label, nothing more.
     expect(cards[3].querySelector('.lb-tools__cat')?.textContent).toBe('review');
     const titles = [...view.el.querySelectorAll('.lb-tools__section h2')].map((h) => h.textContent);
-    expect(titles).toContain('Timeline — project events & conflict checks');
+    expect(titles).toContain('Attention — human judgement queue');
     expect(titles).toContain('E2E — test adapter wiring');
 
     const handoff = cards[0];

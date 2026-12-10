@@ -14,7 +14,6 @@ import type { HarnessLane } from './harness-view-types';
 import type { HarnessReviewLoopHost } from './harness-view-host';
 import type { HarnessConsumedReply, HarnessReplyState } from './inter-lane';
 import type { TelemetryReviewLoop } from './harness-telemetry-schema';
-import { lessonsEnabled } from './lessons';
 import { takeBoardToken } from './review';
 import {
   blockerCount,
@@ -439,7 +438,6 @@ export class HarnessReviewLoopController {
         round: loop.round,
         maxRounds: loop.maxRounds,
         summary,
-        lessonNudge: lessonsEnabled(),
       }),
       `fixing ${loop.round}/${loop.maxRounds}`,
     );

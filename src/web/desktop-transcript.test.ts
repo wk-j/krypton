@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LaneItemsReply, WireItem } from '../acp/control-transcript-items';
 import type { HarnessTranscriptItem } from '../acp/harness-view-types';
 import { chunkTarget, DesktopTranscript, mergeItem } from './desktop-transcript';
+import { op } from './api';
+
+vi.mock('./api', async (original) => ({ ...await original<Record<string, unknown>>(), op: vi.fn() }));
 
 const NO_LIVE = { user: null, assistant: null, thought: null };
 
@@ -20,12 +23,14 @@ let view: DesktopTranscript;
 function mount(): void {
   host = document.createElement('div');
   document.body.append(host);
-  view = new DesktopTranscript(host, { projectDir: '/repo' });
+  view = new DesktopTranscript(host, { lane: 'OMP-1', projectDir: '/repo' });
 }
 
 afterEach(() => {
   view?.dispose();
   host?.remove();
+  vi.unstubAllGlobals();
+  vi.mocked(op).mockReset();
 });
 
 describe('chunkTarget', () => {
@@ -138,7 +143,7 @@ describe('DesktopTranscript', () => {
     host = document.createElement('div');
     document.body.append(host);
     const picks: unknown[] = [];
-    view = new DesktopTranscript(host, { projectDir: '/repo', onFollowUp: (pick) => picks.push(pick) });
+    view = new DesktopTranscript(host, { lane: 'OMP-1', projectDir: '/repo', onFollowUp: (pick) => picks.push(pick) });
     view.replace(reply([{ id: 'a1', kind: 'assistant', text: 'done' }]));
     const node = host.querySelector('.harness-web__rows > *');
     expect(host.querySelector('.acp-harness__followups')).toBeNull();
@@ -178,6 +183,51 @@ describe('DesktopTranscript', () => {
 
     host.querySelector<HTMLElement>('[data-svg-toggle]')?.click();
     expect(host.querySelector('.acp-harness__svg-card')?.textContent).toContain('<rect');
+  });
+
+  it.each(['', 'inspect this'])('loads an image prompt (%s), keeps sealed text static, and opens by keyboard', async (text) => {
+    let callback: IntersectionObserverCallback;
+    const targets: Element[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(next: IntersectionObserverCallback) { callback = next; }
+      observe(target: Element): void { targets.push(target); }
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    vi.mocked(op).mockResolvedValue({
+      imageId: 'i1', contentId: 'r1', mimeType: 'image/png', totalBytes: 8, offset: 0, data: btoa('\x89PNG\r\n\x1a\n'),
+    });
+    mount();
+    const wire: WireItem = {
+      id: 'u1', kind: 'user', text,
+      attachments: [
+        { kind: 'image', name: 'screenshot.png', mimeType: 'image/png', bytes: 8 },
+        { kind: 'file', name: 'error.log', mimeType: 'text/plain', bytes: 12 },
+      ],
+      imagePreviews: [{ imageId: 'i1', contentId: 'r1', state: 'live', mimeType: 'image/png', bytes: 8, source: 'user' }],
+    };
+    view.replace(reply([wire]));
+    const body = host.querySelector('.acp-harness__msg-body')!;
+    const textNode = body.firstChild;
+    const mutations = new MutationObserver(() => undefined);
+    mutations.observe(body, { subtree: true, childList: true, characterData: true, attributes: true });
+    callback!(targets.map((target) => ({ target, isIntersecting: true } as IntersectionObserverEntry)), {} as IntersectionObserver);
+    await vi.waitFor(() => expect(host.querySelector('.acp-harness__image-thumb img')?.getAttribute('src')).toMatch(/^blob:/));
+    expect(body.firstChild).toBe(textNode);
+    expect(mutations.takeRecords()).toEqual([]);
+    mutations.disconnect();
+    expect(host.querySelector('.acp-harness__user-attachments')?.textContent).toContain('error.log');
+    expect(host.querySelector('.acp-harness__user-attachments')?.textContent).not.toContain('screenshot.png');
+    const thumb = host.querySelector<HTMLElement>('[data-image-id="i1"]')!;
+    thumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    const overlay = document.querySelector<HTMLElement>('.acp-harness__image-viewer-overlay')!;
+    expect(overlay.hidden).toBe(false);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(overlay.hidden).toBe(true);
+    thumb.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    expect(overlay.hidden).toBe(false);
+    view.mergeTail(reply([{ id: 'u1', kind: 'user', text }]));
+    expect(overlay.hidden).toBe(true);
   });
 
   it('offers the newest question row while it can still be answered', () => {

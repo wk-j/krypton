@@ -58,7 +58,7 @@ describe('installed tarball outside the Krypton checkout', () => {
     expect(list.status).toBe(0);
     expect(list.stderr).toBe('');
     expect(JSON.parse(list.stdout)).toMatchObject({ schemaVersion: 1, cliVersion: '0.1.0', command: 'list' });
-    expect(JSON.parse(list.stdout).data).toHaveLength(15);
+    expect(JSON.parse(list.stdout).data).toHaveLength(14);
     expect(run(['show', 'e2e']).stdout).toContain('kwf e2e run <case|all>');
     expect(run(['show', 'e2e']).stdout).toContain('Effects: runs-project-commands, local-writes');
     expect(run(['show', '#wiki']).stdout).toContain('Effects: local-writes');
@@ -68,7 +68,7 @@ describe('installed tarball outside the Krypton checkout', () => {
   const examples: [string, string[]][] = [
     ['wiki', ['focus']], ['recall', ['why?']],
     ['learn', ['abcdef123', '--repo', 'sample', '--output', 'notes with spaces.md']],
-    ['timeline', ['trace', 'auth']], ['handoff', ['--output', 'notes.md']],
+    ['handoff', ['--output', 'notes.md']],
     ['resume', ['--handoff-file', 'handoff.md']],
     ['daily', ['2026-11-30', '--evidence-file', 'evidence.md']],
     ['create-github-issue', ['sample request', '-R', 'owner/repo']],

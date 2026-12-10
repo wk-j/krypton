@@ -71,18 +71,6 @@ export interface HarnessLiveVoiceHost extends HarnessViewHost {
   deliverLivePrompt(lane: HarnessLane, text: string, delegationId: string): Promise<LiveDelivery>;
 }
 
-/** Specs 253–267 timeline controller host. */
-export interface HarnessTimelineHost extends HarnessViewHost {
-  readonly harnessMemoryId: string | null;
-  readonly remoteRuntimeId: string | null;
-  enqueueSystemPrompt(
-    lane: HarnessLane,
-    text: string,
-    drain?: CoordinatorDrainContext,
-    label?: string,
-  ): Promise<boolean>;
-}
-
 /** Spec 328 `#e2e` controller host. Krypton-run subcommands answer in one
  *  `shell` row that is filled once when the work ends, like `!shell`. */
 export interface HarnessE2eHost extends HarnessViewHost {
