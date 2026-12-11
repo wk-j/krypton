@@ -1059,12 +1059,12 @@ impl HookServer {
         );
     }
 
-    /// `review_new` — allocate an id, create a durable bundle directory keyed by
+    /// Allocate an id and a durable bundle directory keyed by
     /// date + title slug, seed an empty `review.md`, and record a `pending` entry.
     /// Returns `{ id, slug, dir, path, tail }`. Fails closed if the directory or
     /// its `.gitignore` cannot be created — a path we cannot keep out of the
     /// user's git status must never be handed out.
-    fn review_new(
+    fn allocate_review(
         &self,
         harness_id: &str,
         lane_label: &str,
@@ -1110,7 +1110,7 @@ impl HookServer {
             .count();
         if pending_for_lane >= REVIEW_PENDING_PER_LANE_MAX {
             return Err(format!(
-                "pending_cap: at most {REVIEW_PENDING_PER_LANE_MAX} outstanding pending reviews per lane — register or cancel one first"
+                "pending_cap: at most {REVIEW_PENDING_PER_LANE_MAX} outstanding pending reviews per lane — finish or cancel a Guide first"
             ));
         }
         if store.entries.len() >= REVIEW_PER_SESSION_MAX {
@@ -1151,6 +1151,7 @@ impl HookServer {
                 path: path.clone(),
                 tail: tail.clone(),
                 state: ReviewState::Pending,
+                seed: stamp,
                 blocks: 0,
                 steps: 0,
                 findings: 0,
@@ -1170,8 +1171,8 @@ impl HookServer {
         }))
     }
 
-    /// Allocate a normal Review Board for a user-started review thread. The
-    /// command layer emits the same pending event as the MCP tool afterwards.
+    /// Allocate a Review Board for a user-started review thread. The command
+    /// layer emits the pending card and its issued-directory write grant.
     pub fn review_new_for_thread(
         &self,
         harness_id: &str,
@@ -1179,7 +1180,7 @@ impl HookServer {
         title: &str,
         subject: &str,
     ) -> Result<Value, String> {
-        self.review_new(harness_id, lane_label, title, Some(subject))
+        self.allocate_review(harness_id, lane_label, title, Some(subject))
     }
 
     pub fn cancel_review_for_thread(
@@ -1188,18 +1189,18 @@ impl HookServer {
         lane_label: &str,
         id: &str,
     ) -> Result<Value, String> {
-        self.review_cancel(harness_id, lane_label, id)
+        self.cancel_review(harness_id, lane_label, id)
     }
 
-    /// `review_register` — validate `review.md`, count its blocks, and transition
-    /// `pending → registered_live`. A repeat call on a live id is an idempotent
-    /// refresh (re-reads and re-counts), so a lane that keeps iterating can keep
-    /// the card's counts honest.
-    fn review_register(
+    /// Validate and recount a live review. Only host-owned Guide finalization
+    /// may consume the first-registration transition of a pending entry.
+    fn update_review(
         &self,
         harness_id: &str,
         lane_label: &str,
         id: &str,
+        allow_registration: bool,
+        before_update: impl FnOnce() -> Result<(), String>,
     ) -> Result<Value, String> {
         let mut reviews = self.reviews.lock().unwrap_or_else(|e| e.into_inner());
         let store = reviews
@@ -1212,6 +1213,9 @@ impl HookServer {
             // No path detail leaked for an id that is not the caller's.
             .filter(|e| e.lane_label == lane_label)
             .ok_or_else(|| "not_found: no such review id for this lane".to_string())?;
+        if entry.state == ReviewState::Pending && !allow_registration {
+            return Err("pending: Guide must finish before refreshing the review".to_string());
+        }
 
         let root = project_dir
             .as_deref()
@@ -1219,13 +1223,13 @@ impl HookServer {
             .ok_or_else(|| "could not resolve review root".to_string())?;
         let source = validate_review_file(&root, &entry.path, &entry.slug, REVIEW_FILE_BYTES_MAX)?;
         let counts = count_review_blocks(&source);
-        if counts.blocks == 0 {
-            return Err(
-                "empty: review.md has no content yet — write the document before registering"
-                    .to_string(),
-            );
+        if !review_has_body(&source) {
+            return Err("empty: review.md has no substantive Guide body".to_string());
         }
 
+        // Persist the thread's ready phase before consuming first registration.
+        // If persistence fails, the pending grant can still be cancelled/retried.
+        before_update()?;
         let was_pending = entry.state == ReviewState::Pending;
         entry.state = ReviewState::RegisteredLive;
         entry.blocks = counts.blocks;
@@ -1252,11 +1256,11 @@ impl HookServer {
         }))
     }
 
-    /// `review_cancel` — `pending` only: drop the registry entry, and remove the
+    /// Pending only: drop the registry entry, and remove the
     /// bundle directory when it holds nothing but the seeded stamp. A bundle the
     /// lane actually wrote into is left on disk; abandoning a draft must not
     /// delete work, and the `/reviews` index labels it `never composed`.
-    fn review_cancel(&self, harness_id: &str, lane_label: &str, id: &str) -> Result<Value, String> {
+    fn cancel_review(&self, harness_id: &str, lane_label: &str, id: &str) -> Result<Value, String> {
         let mut reviews = self.reviews.lock().unwrap_or_else(|e| e.into_inner());
         let store = reviews
             .get_mut(harness_id)
@@ -1274,13 +1278,20 @@ impl HookServer {
         }
         let dir = entry.dir.clone();
         let path = entry.path.clone();
+        // Invalid or swapped paths are never reclaimed: cancellation must not
+        // follow a symlink into somebody else's files.
+        let untouched = store
+            .project_dir
+            .as_deref()
+            .and_then(reviews_root)
+            .and_then(|root| {
+                validate_review_file(&root, &path, &entry.slug, REVIEW_FILE_BYTES_MAX).ok()
+            })
+            .is_some_and(|source| source == entry.seed);
         store.entries.remove(id);
         drop(reviews);
 
         // Only reclaim a bundle that is still just the seeded stamp.
-        let untouched = std::fs::read_to_string(&path)
-            .map(|s| count_review_blocks(&s).blocks == 0)
-            .unwrap_or(false);
         if untouched && bundle_has_only(&dir, "review.md") {
             let _ = std::fs::remove_file(&path);
             let _ = std::fs::remove_dir(&dir);
@@ -1304,11 +1315,16 @@ impl HookServer {
                 .map(|e| e.id.clone())
                 .collect()
         };
-        // Reuse the single-cancel path so the reclaim rule lives in one place.
-        for id in &pending {
-            let _ = self.review_cancel(harness_id, lane_label, id);
-        }
+        // A concurrent finalization may have registered an entry since the
+        // snapshot; report only grants that were actually cancelled.
         pending
+            .into_iter()
+            .filter_map(|id| {
+                self.cancel_review(harness_id, lane_label, &id)
+                    .ok()
+                    .map(|_| id)
+            })
+            .collect()
     }
 
     /// Re-read `review.md` after an observed write and refresh the card's counts.
@@ -1318,8 +1334,50 @@ impl HookServer {
         lane_label: &str,
         id: &str,
     ) -> Result<Value, String> {
-        // Same validation as register's idempotent refresh path.
-        self.review_register(harness_id, lane_label, id)
+        self.update_review(harness_id, lane_label, id, false, || Ok(()))
+    }
+
+    /// Finish the currently issued Guide while the durable thread write lock
+    /// excludes retries. File observation cannot register a pending Guide.
+    #[allow(clippy::too_many_arguments)]
+    pub fn finalize_review_thread_guide(
+        &self,
+        cwd: &str,
+        harness_id: &str,
+        lane_label: &str,
+        thread_id: &str,
+        review_id: &str,
+        successful: bool,
+    ) -> Result<Value, String> {
+        crate::review_threads::finalize_guide(cwd, thread_id, review_id, lane_label, |persist| {
+            let reason = if successful {
+                match self.update_review(harness_id, lane_label, review_id, true, || persist(true))
+                {
+                    Ok(mut value) => {
+                        value["state"] = json!("registered");
+                        return Ok(value);
+                    }
+                    Err(reason) => reason,
+                }
+            } else {
+                "Guide turn failed or was cancelled".to_string()
+            };
+            if let Err(error) = self.cancel_review(harness_id, lane_label, review_id) {
+                // Generic turn cleanup or harness teardown may already have
+                // revoked the grant. Still persist this current Guide's failure.
+                if !error.starts_with("not_found:") && !error.starts_with("Unknown harness:") {
+                    return Err(error);
+                }
+            }
+            persist(false)?;
+            Ok(json!({
+                "ok": false,
+                "id": review_id,
+                "state": "cancelled",
+                "registered": false,
+                "reason": reason,
+            }))
+        })
     }
 
     /// Every review bundle under a harness's project dir, newest first — a
@@ -2722,13 +2780,6 @@ const MEMORY_DETAIL_MAX: usize = 8000;
 
 /// Max characters for an artifact title (card label only).
 const ARTIFACT_TITLE_MAX: usize = 200;
-/// spec 160: max review-priority ranges a single mark_review_priority call may
-/// carry. A reading-order hint, not a per-line audit — cap keeps the frontend
-/// round-trip bounded against a pathological flood of one-line ranges.
-const MAX_REVIEW_PRIORITY_RANGES: usize = 500;
-/// spec 146: max structured findings a single review_outcome call may carry.
-/// Mirrors the review-priority range cap to keep the frontend bus payload bounded.
-const MAX_REVIEW_FINDINGS: usize = MAX_REVIEW_PRIORITY_RANGES;
 /// Max bytes for an artifact file, enforced on every write/edit and at
 /// register/open. A live edit past this makes the card unavailable rather than
 /// silently opening.
@@ -2842,6 +2893,8 @@ struct ReviewEntry {
     /// auto-approval covers the whole bundle so the lane may add `assets/`.
     tail: String,
     state: ReviewState,
+    /// Exact issued seed, used only to reclaim genuinely untouched bundles.
+    seed: String,
     /// Block/step/finding/decision counts from the last register, for the card.
     blocks: usize,
     steps: usize,
@@ -3928,11 +3981,6 @@ fn tool_category(name: &str) -> &'static str {
         "peer_send" | "peer_list" => "peering",
         "artifact_new" | "artifact_register" | "artifact_cancel" => "artifacts",
         "attention_flag" | "attention_resolve" => "attention",
-        "review_outcome" | "mark_review_priority" => "review",
-        // spec 211: the Review Board is an authored surface, grouped with the
-        // other path-handoff surfaces rather than with the `review_outcome`
-        // bookkeeping tools it shares a name prefix with.
-        "review_new" | "review_register" | "review_cancel" => "artifacts",
         "issue_progress"
         | "ticket_progress"
         | "ticket_note"
@@ -4583,16 +4631,9 @@ async fn handle_bus_tool_call(
         "peer_list" => peer_list(state, harness_id).await,
         "attention_flag" => attention_flag(state, harness_id, lane_label, arguments).await,
         "attention_resolve" => attention_resolve(state, harness_id, lane_label, arguments).await,
-        "review_outcome" => review_outcome(state, harness_id, lane_label, arguments).await,
-        "mark_review_priority" => {
-            mark_review_priority(state, harness_id, lane_label, arguments).await
-        }
         "artifact_new" => artifact_tool_new(state, harness_id, lane_label, arguments),
         "artifact_register" => artifact_tool_register(state, harness_id, lane_label, arguments),
         "artifact_cancel" => artifact_tool_cancel(state, harness_id, lane_label, arguments),
-        "review_new" => review_tool_new(state, harness_id, lane_label, arguments),
-        "review_register" => review_tool_register(state, harness_id, lane_label, arguments),
-        "review_cancel" => review_tool_cancel(state, harness_id, lane_label, arguments),
         "issue_progress" => issue_progress(state, harness_id, lane_label, arguments).await,
         "ticket_progress" => ticket_progress(state, harness_id, lane_label, arguments),
         "ticket_note" => ticket_note(state, harness_id, lane_label, arguments),
@@ -4946,278 +4987,6 @@ async fn attention_resolve(
         Err(_) => {
             state.hook_server.drop_bus_reply(&request_id);
             Err("attention_resolve: frontend reply timed out".to_string())
-        }
-    }
-}
-
-/// review_outcome — the authoring (convening) lane self-reports a summary of a
-/// completed #review round (spec 146). Summary-only: raw blocker/warning counts,
-/// a reviewer count, and a subject label — no diff size, no transcript anchor,
-/// no score. Round-trips to the frontend, which records the row in the review
-/// quality matrix (in-memory, session-only) and replies `{ recorded }`.
-async fn review_outcome(
-    state: &HookServerState,
-    harness_id: &str,
-    from_lane: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let subject_label = required_string(&arguments, "subject_label")?;
-    if subject_label.trim().is_empty() {
-        return Err("subject_label must be non-empty".to_string());
-    }
-    // Counts must be valid non-negative integers. A *missing* blocker/warning
-    // means a clean round (0), but a *present-but-malformed* value (negative,
-    // fractional, junk string) is rejected rather than coerced — coercing a
-    // failed call into 0 would record a falsely-clean round and corrupt the only
-    // observation data (spec 146 / design-review blocker). reviewer_count is
-    // required and must be ≥ 1 (a review with no reviewers is meaningless).
-    let blockers = parse_count_field(&arguments, "blockers")?.unwrap_or(0);
-    let warnings = parse_count_field(&arguments, "warnings")?.unwrap_or(0);
-    let reviewer_count = parse_count_field(&arguments, "reviewer_count")?.ok_or_else(|| {
-        "reviewer_count is required (how many reviewers you fanned out to)".to_string()
-    })?;
-    if reviewer_count < 1 {
-        return Err("reviewer_count must be at least 1".to_string());
-    }
-    let findings = parse_review_findings(&arguments)?;
-
-    let request_id = format!("rvo-{}-{}", now_ms(), rand_suffix());
-    let payload = build_review_outcome_payload(ReviewOutcomePayloadInput {
-        from_lane,
-        blockers,
-        warnings,
-        reviewer_count,
-        subject_label: &subject_label,
-        harness_id,
-        request_id: &request_id,
-        findings,
-    });
-    let rx = state.hook_server.register_bus_reply(request_id.clone());
-    state.app_handle.emit_or_log("acp-review-outcome", payload);
-    match tokio::time::timeout(BUS_REPLY_TIMEOUT, rx).await {
-        Ok(Ok(value)) => {
-            if value
-                .get("recorded")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                Ok(json!({ "recorded": true }))
-            } else {
-                let reason = value
-                    .get("reason")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("record_failed");
-                Err(format!("review_outcome failed: {reason}"))
-            }
-        }
-        Ok(Err(_)) => Err("review_outcome: frontend coordinator did not respond".to_string()),
-        Err(_) => {
-            state.hook_server.drop_bus_reply(&request_id);
-            Err("review_outcome: frontend reply timed out".to_string())
-        }
-    }
-}
-
-struct ReviewOutcomePayloadInput<'a> {
-    from_lane: &'a str,
-    blockers: u64,
-    warnings: u64,
-    reviewer_count: u64,
-    subject_label: &'a str,
-    harness_id: &'a str,
-    request_id: &'a str,
-    findings: Option<Vec<Value>>,
-}
-
-fn build_review_outcome_payload(input: ReviewOutcomePayloadInput<'_>) -> Value {
-    let mut payload = json!({
-        "fromLaneId": input.from_lane,
-        "blockers": input.blockers,
-        "warnings": input.warnings,
-        "reviewerCount": input.reviewer_count,
-        "subjectLabel": input.subject_label,
-        "harnessId": input.harness_id,
-        "requestId": input.request_id,
-        "sentAt": now_ms(),
-    });
-    if let Some(findings) = input.findings {
-        payload["findings"] = json!(findings);
-    }
-    payload
-}
-
-fn parse_review_findings(arguments: &Value) -> Result<Option<Vec<Value>>, String> {
-    let Some(raw) = arguments.get("findings") else {
-        return Ok(None);
-    };
-    let findings = raw
-        .as_array()
-        .ok_or_else(|| "findings must be an array when present".to_string())?;
-    if findings.len() > MAX_REVIEW_FINDINGS {
-        return Err(format!(
-            "too many findings ({}); cap is {MAX_REVIEW_FINDINGS}",
-            findings.len()
-        ));
-    }
-    let mut parsed: Vec<Value> = Vec::with_capacity(findings.len());
-    for (i, item) in findings.iter().enumerate() {
-        let object = item
-            .as_object()
-            .ok_or_else(|| format!("findings[{i}] must be an object"))?;
-        let file = object
-            .get("file")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("findings[{i}].file must be a non-empty string"))?;
-        let note = object
-            .get("note")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("findings[{i}].note must be a non-empty string"))?;
-        if note.contains('\n') || note.contains('\r') {
-            return Err(format!("findings[{i}].note must be one line"));
-        }
-        let severity = object
-            .get("severity")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| format!("findings[{i}].severity is required"))?;
-        if !matches!(severity, "blocking" | "non-blocking" | "suggestion") {
-            return Err(format!(
-                "findings[{i}].severity must be one of blocking | non-blocking | suggestion"
-            ));
-        }
-        let mut finding = json!({
-            "file": file,
-            "severity": severity,
-            "note": note,
-        });
-        if let Some(line) = object.get("line") {
-            finding["line"] = json!(review_finding_line_value(line)
-                .ok_or_else(|| format!("findings[{i}].line must be an integer >= 1"))?);
-        }
-        parsed.push(finding);
-    }
-    Ok(Some(parsed))
-}
-
-fn review_finding_line_value(value: &Value) -> Option<u64> {
-    if let Some(n) = value.as_u64() {
-        return (n >= 1).then_some(n);
-    }
-    if let Some(f) = value.as_f64() {
-        if f >= 1.0 && f.fract() == 0.0 {
-            return Some(f as u64);
-        }
-    }
-    None
-}
-
-/// mark_review_priority — the authoring lane self-reports a per-change review
-/// priority over the working diff it just produced (spec 160). It reports only
-/// the non-default ranges (`high` / `routine`), anchored on the NEW side (the
-/// lines it wrote). The latest call replaces the lane's prior report. Round-trips
-/// to the frontend, which stores the report (keyed by the authoring lane) for the
-/// Diff Window to pull on open / refresh, and replies `{ recorded }`. The Window
-/// only ever folds or marks — never hides, never reorders — so a stale or wrong
-/// range degrades to `normal`, never a missed change (ADR-0009).
-async fn mark_review_priority(
-    state: &HookServerState,
-    harness_id: &str,
-    from_lane: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let raw = arguments
-        .get("ranges")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| {
-            "ranges is required (an array of {file, lineStart, lineEnd, level})".to_string()
-        })?;
-    // Cap the payload — a report is a reading-order hint, not a per-line audit.
-    // A pathological lane that flags thousands of one-line ranges should not be
-    // able to balloon a frontend round-trip.
-    if raw.len() > MAX_REVIEW_PRIORITY_RANGES {
-        return Err(format!(
-            "too many ranges ({}); cap is {MAX_REVIEW_PRIORITY_RANGES}",
-            raw.len()
-        ));
-    }
-    let mut ranges: Vec<Value> = Vec::with_capacity(raw.len());
-    for (i, item) in raw.iter().enumerate() {
-        let file = item
-            .get("file")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("ranges[{i}].file must be a non-empty string"))?;
-        let line_start = count_value(item.get("lineStart").unwrap_or(&Value::Null))
-            .filter(|n| *n >= 1)
-            .ok_or_else(|| format!("ranges[{i}].lineStart must be a positive integer"))?;
-        let line_end = count_value(item.get("lineEnd").unwrap_or(&Value::Null))
-            .filter(|n| *n >= 1)
-            .ok_or_else(|| format!("ranges[{i}].lineEnd must be a positive integer"))?;
-        if line_end < line_start {
-            return Err(format!("ranges[{i}].lineEnd must be >= lineStart"));
-        }
-        let level = item.get("level").and_then(|v| v.as_str()).unwrap_or("");
-        if level != "high" && level != "routine" {
-            return Err(format!(
-                "ranges[{i}].level must be 'high' or 'routine' (omit a range to leave it 'normal')"
-            ));
-        }
-        let mut range = json!({
-            "file": file,
-            "lineStart": line_start,
-            "lineEnd": line_end,
-            "level": level,
-        });
-        if let Some(reason) = item
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-        {
-            if reason.chars().count() > 240 {
-                return Err(format!(
-                    "ranges[{i}].reason must be 240 characters or fewer"
-                ));
-            }
-            range["reason"] = json!(reason);
-        }
-        ranges.push(range);
-    }
-
-    let request_id = format!("rvp-{}-{}", now_ms(), rand_suffix());
-    let payload = json!({
-        "fromLaneId": from_lane,
-        "ranges": ranges,
-        "harnessId": harness_id,
-        "requestId": request_id,
-        "sentAt": now_ms(),
-    });
-    let rx = state.hook_server.register_bus_reply(request_id.clone());
-    state.app_handle.emit_or_log("acp-review-priority", payload);
-    match tokio::time::timeout(BUS_REPLY_TIMEOUT, rx).await {
-        Ok(Ok(value)) => {
-            if value
-                .get("recorded")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                Ok(json!({ "recorded": true, "ranges": ranges.len() }))
-            } else {
-                let reason = value
-                    .get("reason")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("record_failed");
-                Err(format!("mark_review_priority failed: {reason}"))
-            }
-        }
-        Ok(Err(_)) => Err("mark_review_priority: frontend coordinator did not respond".to_string()),
-        Err(_) => {
-            state.hook_server.drop_bus_reply(&request_id);
-            Err("mark_review_priority: frontend reply timed out".to_string())
         }
     }
 }
@@ -5602,34 +5371,6 @@ fn validate_ticket_progress_binding(
         ));
     }
     Ok(())
-}
-
-/// Parse a count field that distinguishes *absent* (Ok(None) → caller defaults)
-/// from *present-but-invalid* (Err → reject, never coerce to 0). A present value
-/// must be a non-negative integer: a JSON unsigned int, an integer-valued float
-/// (e.g. `2.0`), or a numeric string. Negative, fractional, or junk values error.
-fn parse_count_field(arguments: &Value, key: &str) -> Result<Option<u64>, String> {
-    match arguments.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => count_value(v)
-            .map(Some)
-            .ok_or_else(|| format!("{key} must be a non-negative integer")),
-    }
-}
-
-/// Interpret a JSON value as a non-negative integer count, or None if it is not
-/// one (negative, fractional, or unparseable). Accepts unsigned ints,
-/// integer-valued non-negative floats, and numeric strings.
-fn count_value(v: &Value) -> Option<u64> {
-    if let Some(n) = v.as_u64() {
-        return Some(n);
-    }
-    if let Some(f) = v.as_f64() {
-        if f >= 0.0 && f.fract() == 0.0 {
-            return Some(f as u64);
-        }
-    }
-    v.as_str().and_then(|s| s.trim().parse::<u64>().ok())
 }
 
 /// collect_git_state — run a few git commands in the lane's cwd and assemble a
@@ -6085,97 +5826,6 @@ async fn trail_check_tool(
         .map_err(|e| e.to_string())?
 }
 
-/// spec 211 — `review_new`: allocate the durable bundle, emit a `pending` event
-/// so the frontend opens issued-path write auto-approval over the whole bundle.
-fn review_tool_new(
-    state: &HookServerState,
-    harness_id: &str,
-    lane_label: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let title = required_string(&arguments, "title")?;
-    let subject = arguments
-        .get("subject")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let value = state
-        .hook_server
-        .review_new(harness_id, lane_label, &title, subject.as_deref())?;
-    state.app_handle.emit_or_log(
-        "acp-harness-review",
-        json!({
-            "harnessId": harness_id,
-            "laneLabel": lane_label,
-            "id": value.get("id"),
-            "slug": value.get("slug"),
-            "dir": value.get("dir"),
-            "path": value.get("path"),
-            "tail": value.get("tail"),
-            "title": value.get("title"),
-            "state": "pending",
-        }),
-    );
-    Ok(value)
-}
-
-/// spec 211 — `review_register`: validate + count blocks, emit a `registered`
-/// event (first call raises the card; a repeat refreshes its counts).
-fn review_tool_register(
-    state: &HookServerState,
-    harness_id: &str,
-    lane_label: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let id = required_string(&arguments, "id")?;
-    let value = state
-        .hook_server
-        .review_register(harness_id, lane_label, &id)?;
-    state.app_handle.emit_or_log(
-        "acp-harness-review",
-        json!({
-            "harnessId": harness_id,
-            "laneLabel": lane_label,
-            "id": value.get("id"),
-            "slug": value.get("slug"),
-            "dir": value.get("dir"),
-            "path": value.get("path"),
-            "tail": value.get("tail"),
-            "title": value.get("title"),
-            "blocks": value.get("blocks"),
-            "steps": value.get("steps"),
-            "findings": value.get("findings"),
-            "decisions": value.get("decisions"),
-            "state": "registered",
-            "registered": value.get("registered"),
-        }),
-    );
-    Ok(value)
-}
-
-/// spec 211 — `review_cancel`: drop a pending entry, emit a `cancelled` event so
-/// the frontend closes the write grant.
-fn review_tool_cancel(
-    state: &HookServerState,
-    harness_id: &str,
-    lane_label: &str,
-    arguments: Value,
-) -> Result<Value, String> {
-    let id = required_string(&arguments, "id")?;
-    let value = state
-        .hook_server
-        .review_cancel(harness_id, lane_label, &id)?;
-    state.app_handle.emit_or_log(
-        "acp-harness-review",
-        json!({
-            "harnessId": harness_id,
-            "laneLabel": lane_label,
-            "id": id,
-            "state": "cancelled",
-        }),
-    );
-    Ok(value)
-}
-
 fn bus_tool_descriptors() -> Value {
     let mut tools = json!([
         {
@@ -6250,40 +5900,6 @@ fn bus_tool_descriptors() -> Value {
             }
         },
         {
-            "name": "review_new",
-            "description": "Compose a Review Board — a concise, keyboard-navigable review DOCUMENT the user reads in the app, for EXPLAINING CODE to them: what a change does, how the pieces fit, what to read first. Returns `{ id, slug, dir, path }`; `path` is a `review.md` that ALREADY EXISTS (seeded with a frontmatter stamp) inside a durable bundle directory — EDIT it with your normal edit tool, then call review_register { id }. The document is ordinary Markdown plus typed fenced blocks: ```review:walkthrough (title + a `steps:` list of `- at: path:line` / `say: why it matters` — the reading order), ```review:finding (severity blocking|non-blocking|suggestion, title, optional file/line; prose after the fence explains it), ```review:decision (question + an `options:` list, optional 1-based `recommended:`), ```review:metrics (flat `label: value` rows), ```review:chart (kind bar|line|sparkline, optional title, `data:` map of label → number), ```review:svg (a static diagram), and a plain ```diff fence. Make the Board a SKIM, not an essay: start with `## สรุป` and 3–5 short bullets covering what changed, the verdict, and the next action. Add one walkthrough with only the 3–5 most important steps when the subject spans multiple files. Each actionable finding gets one block whose title states the concrete impact and whose detail uses at most three short sentences: evidence, impact, suggested fix. Do not repeat the same point across the summary, walkthrough, and findings. Omit process narration, empty categories, zero-count commentary, metrics, charts, and diagrams unless a visual relationship genuinely beats concise prose. Exceed these limits only when the user explicitly asks for an exhaustive review. Findings and decisions are OPTIONAL additions — zero findings is a perfectly good review. Use it when the user asks you to explain, walk through, or review something, or to synthesize a #review. Do NOT compose one unsolicited, at every turn end, or after every edit — unwanted Boards are reviewer fatigue and clutter on disk. Write assets into `<dir>/assets/` if you need images. LANGUAGE: write everything the human reads — prose, `say:` text, finding titles and the prose under them, decision questions and options, metric and chart labels — in NATURAL THAI, the way a Thai engineer actually writes, NOT a word-for-word rendering of an English sentence (if a Thai phrase only makes sense next to the English it came from, it is the wrong phrase). Do NOT translate technical terms: API and type names, tool names, flags, file paths, identifiers, and established jargon (race, guard, fan-out, diff, permission, …) stay in English inside the Thai sentence. The machine-parsed parts stay English too, or the document mis-parses: the fence names (`review:walkthrough`, `review:finding`, …), the field keys (`title:`, `severity:`, `steps:`, `at:`, `say:`, `question:`, `options:`, `recommended:`, `kind:`, `data:`), and the severity values `blocking` / `non-blocking` / `suggestion`. The `title` argument is the ONE exception: keep it short and in English, because it becomes the bundle's directory name on disk.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "title": { "type": "string", "maxLength": REVIEW_TITLE_MAX, "description": "Short title shown on the card; also slugified into the bundle directory name." },
-                    "subject": { "type": "string", "maxLength": REVIEW_SUBJECT_MAX, "description": "What is under review — a diff summary, a doc path, or the code you are explaining. Recorded in the bundle so it is self-describing later." }
-                },
-                "required": ["title"]
-            }
-        },
-        {
-            "name": "review_register",
-            "description": "Register the Review Board you wrote at the path returned by review_new, raising its card in the transcript so the user can open it. Call this AFTER your file-write tool has finished. Returns `{ ok, id, slug, blocks, steps, findings, decisions }`. Idempotent on an already-registered id (re-reads and re-counts to refresh the card after you iterate on the document) — but you normally do not need to call it again, since the harness re-reads on every edit it observes. Errors if review.md is still empty.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string", "description": "The review id returned by review_new." }
-                },
-                "required": ["id"]
-            }
-        },
-        {
-            "name": "review_cancel",
-            "description": "Abandon a still-pending Review Board you created with review_new but decided not to register, and close its write grant. The bundle directory is removed only when you never wrote anything into it — a bundle holding real content is kept, because a review result is a record. Errors if the review was already registered.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string", "description": "The review id returned by review_new." }
-                },
-                "required": ["id"]
-            }
-        },
-        {
             "name": "e2e_adapter_check",
             "description": "Validate this project's Krypton e2e wiring. Call it after writing `.krypton/e2e/project.toml` and the adapter during `#e2e init`, passing `result_path` of the smoke run (e.g. `.krypton/e2e/smoke-result.json`, produced by `KRYPTON_E2E_RESULT=.krypton/e2e/smoke-result.json <adapter…> run <first case>`). Checks: the manifest parses against v1, adapter[0] resolves, `list` exits 0 within 60 s with valid cases, the result file is a valid Result for a listed case, and `history` is valid when declared. Returns `{ ok, name, cases, errors, warnings }`. Repeat (fixing the reported errors) until ok is true; any verdict, including BLOCKED, is acceptable for the smoke run. Read `.krypton/e2e/CONTRACT.md` for the exact format.",
             "inputSchema": {
@@ -6339,9 +5955,6 @@ fn project_backed_bus_tool(name: &str) -> bool {
         "artifact_new"
             | "artifact_register"
             | "artifact_cancel"
-            | "review_new"
-            | "review_register"
-            | "review_cancel"
             | "issue_progress"
             | "ticket_progress"
             | "ticket_note"
@@ -6393,60 +6006,6 @@ fn attention_tool_descriptors() -> Vec<Value> {
                     "note": { "type": "string", "description": "Optional short note on how you resolved it." }
                 },
                 "required": ["item_id"]
-            }
-        }),
-        json!({
-            "name": "review_outcome",
-            "description": "After you synthesize a #review round you convened (you fanned the subject out to reviewer lanes and aggregated their Blockers/Warnings), record a one-row summary of the outcome against your own work. This feeds the review quality matrix — a session-only, per-lane history the human inspects to observe whether a lane keeps producing problems across successive reviews. It is an OBSERVATION, NOT A SCORE: it stores only the raw counts, never a grade or ranking. Call it exactly once per review round, only for a real review you actually convened; never fabricate one. Counts are the combined totals across all reviewers. Optionally include findings for richer per-concern detail: each finding has file (repo-relative path), optional line (integer >= 1), severity (blocking | non-blocking | suggestion), and note (one-line concern).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "blockers": { "type": "integer", "minimum": 0, "description": "Total blockers reported across all reviewers this round (0 if none)." },
-                    "warnings": { "type": "integer", "minimum": 0, "description": "Total warnings reported across all reviewers this round (0 if none)." },
-                    "reviewer_count": { "type": "integer", "minimum": 1, "description": "How many reviewers you fanned the review out to." },
-                    "subject_label": { "type": "string", "description": "Short tag for what was reviewed — a diff summary or the doc path." },
-                    "findings": {
-                        "type": "array",
-                        "maxItems": MAX_REVIEW_FINDINGS,
-                        "description": "Optional structured concerns from the review. Omit to preserve the legacy count-only outcome.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "file": { "type": "string", "description": "Repo-relative path for the concern; must be non-empty." },
-                                "line": { "type": "integer", "minimum": 1, "description": "Optional 1-based line number for the concern." },
-                                "severity": { "enum": ["blocking", "non-blocking", "suggestion"], "description": "Finding severity, separate from the 2-way blocker/warning counts." },
-                                "note": { "type": "string", "description": "One-line human-readable concern; must be non-empty." }
-                            },
-                            "required": ["file", "severity", "note"]
-                        }
-                    }
-                },
-                "required": ["reviewer_count", "subject_label"]
-            }
-        }),
-        json!({
-            "name": "mark_review_priority",
-            "description": "At the end of a turn in which you edited files, tell the human's Diff Window how to spend their reading attention on the diff you just produced. Report ONLY the non-default ranges: `high` for the core logic / interface / risk the user would want to read first, `routine` for mechanical churn (generated code, renames, import shuffles, formatting). Include a brief optional `reason` when it helps the human understand why a range was marked. Everything you DON'T report stays `normal` and renders in full — so a small, honest report is correct; do not annotate the whole diff. The Window only FOLDS `routine` hunks (always one keystroke from full) and MARKS + navigates to `high` ones — it never hides or reorders anything, so an over-broad `routine` label only costs the human reading time, never a missed change. Anchor each range on the NEW side (the post-change line numbers you just wrote). The latest call REPLACES your previous report for this working diff. Default-on; call it at most once per turn, only when you actually changed files. Silence is fine — it yields today's full, untriaged diff.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "ranges": {
-                        "type": "array",
-                        "description": "The non-default priority ranges over the diff. Omit a region entirely to leave it 'normal'.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "file": { "type": "string", "description": "Repo-relative post-change path (the file's new name)." },
-                                "lineStart": { "type": "integer", "minimum": 1, "description": "First new-side line of the range (inclusive)." },
-                                "lineEnd": { "type": "integer", "minimum": 1, "description": "Last new-side line of the range (inclusive); >= lineStart." },
-                                "level": { "enum": ["high", "routine"], "description": "'high' = read first; 'routine' = mechanical, fold by default. 'normal' is the unreported default." },
-                                "reason": { "type": "string", "maxLength": 240, "description": "Optional short human-readable explanation for this priority range, shown in the Diff Window." }
-                            },
-                            "required": ["file", "lineStart", "lineEnd", "level"]
-                        }
-                    }
-                },
-                "required": ["ranges"]
             }
         }),
         json!({
@@ -7849,17 +7408,32 @@ fn count_review_blocks(source: &str) -> ReviewCounts {
 
 /// Drop a leading `---`-delimited frontmatter block, if present.
 fn strip_front_matter(source: &str) -> &str {
-    let rest = match source.strip_prefix("---\n") {
-        Some(rest) => rest,
-        None => return source,
+    let mut lines = source.split_inclusive('\n');
+    let Some(first) = lines.next() else {
+        return source;
     };
-    match rest.find("\n---") {
-        Some(idx) => {
-            let after = &rest[idx + 4..];
-            after.strip_prefix('\n').unwrap_or(after)
-        }
-        None => source,
+    if first.trim_end() != "---" {
+        return source;
     }
+    let mut offset = first.len();
+    for line in lines {
+        offset += line.len();
+        if line.trim_end() == "---" {
+            return &source[offset..];
+        }
+    }
+    // An unclosed frontmatter stamp is not a Guide body.
+    ""
+}
+
+/// Formatting, blank fences, and the issued frontmatter seed are not a Guide.
+fn review_has_body(source: &str) -> bool {
+    strip_front_matter(source).lines().any(|line| {
+        let line = line.trim();
+        !line.starts_with("```")
+            && !line.starts_with("~~~")
+            && line.chars().any(char::is_alphanumeric)
+    })
 }
 
 /// A non-markdown file attached to a review bundle (an image the lane added).
@@ -7882,7 +7456,7 @@ struct ReviewBundleInfo {
     /// Present when `response.md` records a `sent_at` — delivered to the lane.
     sent_at: Option<i64>,
     counts: ReviewCounts,
-    /// False when the lane called `review_new` and died before writing anything.
+    /// False when the host issued a bundle but its Guide was never written.
     composed: bool,
     assets: Vec<ReviewAsset>,
     modified: Option<SystemTime>,
@@ -9722,164 +9296,6 @@ mod tests {
         assert!(parse_ticket_progress_status("review").is_err());
     }
 
-    // spec 146: review_outcome count parsing accepts ints, integer-valued
-    // floats, and numeric strings; absent → None; present-but-invalid → Err
-    // (never silently coerced to 0, which would record a falsely-clean round).
-    #[test]
-    fn parse_count_field_distinguishes_absent_valid_and_invalid() {
-        let args = json!({
-            "blockers": 3,
-            "warnings": "2",
-            "reviewer_count": 2.0,
-            "null_field": null,
-            "junk": "nope",
-            "neg": -1,
-            "frac": 1.5
-        });
-        // absent / null → None (caller defaults, e.g. 0 blockers = clean round)
-        assert_eq!(parse_count_field(&args, "missing").unwrap(), None);
-        assert_eq!(parse_count_field(&args, "null_field").unwrap(), None);
-        // valid forms → Some(n)
-        assert_eq!(parse_count_field(&args, "blockers").unwrap(), Some(3));
-        assert_eq!(parse_count_field(&args, "warnings").unwrap(), Some(2));
-        assert_eq!(parse_count_field(&args, "reviewer_count").unwrap(), Some(2));
-        // present-but-invalid → Err (NOT coerced to 0)
-        assert!(parse_count_field(&args, "junk").is_err());
-        assert!(parse_count_field(&args, "neg").is_err());
-        assert!(parse_count_field(&args, "frac").is_err());
-    }
-
-    #[test]
-    fn review_outcome_payload_omits_findings_when_absent() {
-        let args = json!({
-            "blockers": 0,
-            "warnings": 0,
-            "reviewer_count": 1,
-            "subject_label": "clean diff"
-        });
-        let findings = parse_review_findings(&args).unwrap();
-        assert!(findings.is_none());
-
-        let payload = build_review_outcome_payload(ReviewOutcomePayloadInput {
-            from_lane: "Claude-1",
-            blockers: 0,
-            warnings: 0,
-            reviewer_count: 1,
-            subject_label: "clean diff",
-            harness_id: "hm-1",
-            request_id: "rvo-test",
-            findings,
-        });
-        assert!(payload.get("findings").is_none());
-        assert_eq!(payload["blockers"], json!(0));
-        assert_eq!(payload["warnings"], json!(0));
-        assert_eq!(payload["reviewerCount"], json!(1));
-        assert_eq!(payload["subjectLabel"], json!("clean diff"));
-    }
-
-    #[test]
-    fn review_outcome_payload_emits_valid_findings() {
-        let args = json!({
-            "findings": [
-                {
-                    "file": " src-tauri/src/hook_server.rs ",
-                    "line": 42,
-                    "severity": "blocking",
-                    "note": "Rejects legacy callers"
-                },
-                {
-                    "file": "src/main.ts",
-                    "severity": "suggestion",
-                    "note": "Clarify empty state"
-                }
-            ]
-        });
-        let findings = parse_review_findings(&args).unwrap();
-        let payload = build_review_outcome_payload(ReviewOutcomePayloadInput {
-            from_lane: "Claude-1",
-            blockers: 1,
-            warnings: 2,
-            reviewer_count: 3,
-            subject_label: "review matrix",
-            harness_id: "hm-1",
-            request_id: "rvo-test",
-            findings,
-        });
-
-        assert_eq!(
-            payload["findings"],
-            json!([
-                {
-                    "file": "src-tauri/src/hook_server.rs",
-                    "line": 42,
-                    "severity": "blocking",
-                    "note": "Rejects legacy callers"
-                },
-                {
-                    "file": "src/main.ts",
-                    "severity": "suggestion",
-                    "note": "Clarify empty state"
-                }
-            ])
-        );
-    }
-
-    #[test]
-    fn review_outcome_findings_reject_invalid_severity_and_empty_file() {
-        let invalid_severity = json!({
-            "findings": [{
-                "file": "src/main.ts",
-                "severity": "warning",
-                "note": "Uses legacy severity"
-            }]
-        });
-        let err = parse_review_findings(&invalid_severity).unwrap_err();
-        assert!(err.contains("severity must be one of"));
-
-        let empty_file = json!({
-            "findings": [{
-                "file": " ",
-                "severity": "non-blocking",
-                "note": "Missing path"
-            }]
-        });
-        let err = parse_review_findings(&empty_file).unwrap_err();
-        assert!(err.contains("file must be a non-empty string"));
-    }
-
-    #[test]
-    fn review_outcome_findings_reject_over_cap() {
-        let findings: Vec<Value> = (0..=MAX_REVIEW_FINDINGS)
-            .map(|i| {
-                json!({
-                    "file": format!("src/file-{i}.ts"),
-                    "severity": "suggestion",
-                    "note": "Bounded finding"
-                })
-            })
-            .collect();
-        let args = json!({ "findings": findings });
-        let err = parse_review_findings(&args).unwrap_err();
-        assert!(err.contains("too many findings"));
-        assert!(err.contains(&format!("cap is {MAX_REVIEW_FINDINGS}")));
-    }
-
-    #[test]
-    fn review_outcome_findings_accept_exact_cap() {
-        let findings: Vec<Value> = (0..MAX_REVIEW_FINDINGS)
-            .map(|i| {
-                json!({
-                    "file": format!("src/file-{i}.ts"),
-                    "severity": "suggestion",
-                    "note": "Bounded finding"
-                })
-            })
-            .collect();
-        let args = json!({ "findings": findings });
-        let parsed = parse_review_findings(&args).unwrap().unwrap();
-        assert_eq!(parsed.len(), MAX_REVIEW_FINDINGS);
-    }
-
     #[test]
     fn bus_tools_include_attention_by_default() {
         let tools = bus_tool_descriptors();
@@ -9922,20 +9338,10 @@ mod tests {
             .iter()
             .filter_map(|tool| tool.get("name").and_then(|name| name.as_str()))
             .collect();
-        for safe in [
-            "handoff_set",
-            "peer_send",
-            "attention_flag",
-            "mark_review_priority",
-        ] {
+        for safe in ["handoff_set", "peer_send", "attention_flag"] {
             assert!(names.contains(&safe), "{safe} should remain available");
         }
-        for project_backed in [
-            "artifact_new",
-            "review_new",
-            "issue_progress",
-            "ticket_note",
-        ] {
+        for project_backed in ["artifact_new", "issue_progress", "ticket_note"] {
             assert!(
                 !names.contains(&project_backed),
                 "{project_backed} should require a local project"
@@ -9957,33 +9363,6 @@ mod tests {
         for tool in ["artifact_new", "artifact_register", "artifact_cancel"] {
             assert!(names.contains(&tool), "{tool} should be advertised");
         }
-    }
-
-    // ─── Diff review priority (spec 160) ────────────────────────────────────
-
-    #[test]
-    fn bus_tools_include_mark_review_priority() {
-        let tools = bus_tool_descriptors();
-        let tool = tools
-            .as_array()
-            .expect("tools array")
-            .iter()
-            .find(|t| t.get("name").and_then(|n| n.as_str()) == Some("mark_review_priority"))
-            .expect("mark_review_priority should be advertised default-on");
-        // The level enum must offer only the two non-default levels — 'normal' is
-        // the unreported default and must never be a reportable value (ADR-0009).
-        let level_enum = tool
-            .pointer("/inputSchema/properties/ranges/items/properties/level/enum")
-            .and_then(|v| v.as_array())
-            .expect("level enum");
-        let levels: Vec<&str> = level_enum.iter().filter_map(|v| v.as_str()).collect();
-        assert_eq!(levels, vec!["high", "routine"]);
-        let reason = tool
-            .pointer("/inputSchema/properties/ranges/items/properties/reason")
-            .and_then(|v| v.as_object())
-            .expect("reason schema");
-        assert_eq!(reason.get("type").and_then(|v| v.as_str()), Some("string"));
-        assert_eq!(reason.get("maxLength").and_then(|v| v.as_u64()), Some(240));
     }
 
     #[test]
@@ -12353,12 +11732,351 @@ recommended: 2
         }
     }
 
+    fn review_thread_fixture() -> (HookServer, PathBuf, String, String, Value) {
+        let tmp = temp_repo();
+        std::fs::write(tmp.join("guide-target.txt"), "before\n").unwrap();
+        git(&tmp, &["add", "guide-target.txt"]);
+        git(&tmp, &["commit", "-qm", "base"]);
+        std::fs::write(tmp.join("guide-target.txt"), "after\n").unwrap();
+        let cwd = tmp.to_string_lossy().into_owned();
+        let snapshot = crate::review_threads::preview(&cwd, "head").unwrap();
+        let thread = crate::review_threads::create(
+            &cwd,
+            "head",
+            &snapshot.fingerprint,
+            "backend",
+            "session",
+            "Claude-1",
+        )
+        .unwrap();
+        let server = HookServer::new();
+        server.init_harness_reviews("hm-1", Some(cwd.clone()));
+        let board = server
+            .review_new_for_thread("hm-1", "Claude-1", "Guide", &thread.snapshot_hash)
+            .unwrap();
+        crate::review_threads::attach_board(
+            &cwd,
+            &thread.id,
+            board["id"].as_str().unwrap(),
+            board["slug"].as_str().unwrap(),
+            board["dir"].as_str().unwrap(),
+        )
+        .unwrap();
+        (server, tmp, cwd, thread.id, board)
+    }
+
+    #[test]
+    fn review_thread_finalization_registers_once_and_keeps_the_archive() {
+        let (server, tmp, cwd, thread_id, board) = review_thread_fixture();
+        let id = board["id"].as_str().unwrap();
+        let path = PathBuf::from(board["path"].as_str().unwrap());
+        let seed = std::fs::read_to_string(&path).unwrap();
+        let guide = format!("{seed}{SAMPLE_REVIEW_BODY}");
+        std::fs::write(&path, &guide).unwrap();
+
+        // File observation must not consume the Guide's first registration.
+        assert!(server
+            .refresh_review("hm-1", "Claude-1", id)
+            .unwrap_err()
+            .starts_with("pending:"));
+        assert_eq!(
+            crate::review_threads::read(&cwd, &thread_id)
+                .unwrap()
+                .thread
+                .phase,
+            "preparing"
+        );
+        let result = server
+            .finalize_review_thread_guide(&cwd, "hm-1", "Claude-1", &thread_id, id, true)
+            .unwrap();
+        assert_eq!(result["state"], "registered");
+        assert_eq!(result["registered"], true);
+        assert_eq!(result["finalized"], true);
+        assert_eq!(result["threadId"], thread_id);
+        assert_eq!(result["steps"], 2);
+        assert_eq!(
+            crate::review_threads::read(&cwd, &thread_id)
+                .unwrap()
+                .thread
+                .phase,
+            "ready"
+        );
+        assert!(server.cancel_pending_reviews("hm-1", "Claude-1").is_empty());
+
+        // A duplicate or late failure neither registers twice nor regresses ready.
+        for successful in [true, false] {
+            let repeat = server
+                .finalize_review_thread_guide(&cwd, "hm-1", "Claude-1", &thread_id, id, successful)
+                .unwrap();
+            assert_eq!(repeat["state"], "registered");
+            assert_eq!(repeat["registered"], false);
+            assert_eq!(repeat["finalized"], false);
+        }
+        assert_eq!(
+            server.refresh_review("hm-1", "Claude-1", id).unwrap()["registered"],
+            false
+        );
+
+        let dir = board["dir"].as_str().unwrap();
+        let response = "---\nreview: Guide\n---\n\nAccepted.\n";
+        server.write_review_response(dir, response).unwrap();
+        // A new registry sees the existing bundle without an MCP allocation.
+        let reopened = HookServer::new();
+        reopened.init_harness_reviews("hm-2", Some(cwd));
+        let archived = reopened.read_review_bundle(dir).unwrap();
+        assert_eq!(archived["review"], guide);
+        assert_eq!(archived["response"], response);
+        assert!(reopened
+            .list_review_bundles("hm-2")
+            .iter()
+            .any(|bundle| bundle["slug"] == board["slug"]));
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn review_thread_finalization_rejects_unwritten_and_formatting_only_guides() {
+        for (body, crlf) in [
+            ("", false),
+            ("", true),
+            ("\n \t\n", false),
+            ("\n#\n\n```\n```\n", false),
+        ] {
+            let (server, tmp, cwd, thread_id, board) = review_thread_fixture();
+            let id = board["id"].as_str().unwrap();
+            let path = PathBuf::from(board["path"].as_str().unwrap());
+            let seed = std::fs::read_to_string(&path).unwrap();
+            // CRLF frontmatter must not be mistaken for authored body content.
+            let seed = if crlf {
+                seed.replace('\n', "\r\n")
+            } else {
+                seed
+            };
+            std::fs::write(&path, format!("{seed}{body}")).unwrap();
+            let snapshot = crate::review_threads::read(&cwd, &thread_id).unwrap().diff;
+            let result = server
+                .finalize_review_thread_guide(&cwd, "hm-1", "Claude-1", &thread_id, id, true)
+                .unwrap();
+            assert_eq!(result["state"], "cancelled");
+            assert_eq!(result["registered"], false);
+            assert_eq!(result["finalized"], true);
+            assert!(result["reason"].as_str().unwrap().starts_with("empty:"));
+            let read = crate::review_threads::read(&cwd, &thread_id).unwrap();
+            assert_eq!(read.thread.phase, "guide_failed");
+            assert_eq!(read.diff, snapshot);
+            assert!(server.cancel_pending_reviews("hm-1", "Claude-1").is_empty());
+            assert!(server.refresh_review("hm-1", "Claude-1", id).is_err());
+            std::fs::remove_dir_all(tmp).unwrap();
+        }
+    }
+
+    #[test]
+    fn review_thread_failed_or_cancelled_turn_preserves_authored_data() {
+        let (server, tmp, cwd, thread_id, board) = review_thread_fixture();
+        let id = board["id"].as_str().unwrap();
+        let path = PathBuf::from(board["path"].as_str().unwrap());
+        let draft = "# Partial Guide\n\nKeep this analysis for the retry.\n";
+        std::fs::write(&path, draft).unwrap();
+        crate::review_threads::save_draft(
+            &cwd,
+            &thread_id,
+            vec![crate::review_threads::ReviewLineComment {
+                id: "comment-1".into(),
+                file: "guide-target.txt".into(),
+                side: "new".into(),
+                line_start: 1,
+                line_end: 1,
+                quote: "after".into(),
+                body: "Keep the question.".into(),
+            }],
+        )
+        .unwrap();
+        let snapshot = crate::review_threads::read(&cwd, &thread_id).unwrap().diff;
+        let result = server
+            .finalize_review_thread_guide(&cwd, "hm-1", "Claude-1", &thread_id, id, false)
+            .unwrap();
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["state"], "cancelled");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), draft);
+        let read = crate::review_threads::read(&cwd, &thread_id).unwrap();
+        assert_eq!(read.thread.phase, "guide_failed");
+        assert_eq!(read.diff, snapshot);
+        assert_eq!(read.thread.line_comments[0].body, "Keep the question.");
+        let repeat = server
+            .finalize_review_thread_guide(&cwd, "hm-1", "Claude-1", &thread_id, id, true)
+            .unwrap();
+        assert_eq!(repeat["state"], "cancelled");
+        assert_eq!(repeat["finalized"], false);
+        assert!(server.cancel_pending_reviews("hm-1", "Claude-1").is_empty());
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn review_thread_finalization_handles_missing_file_and_prior_cleanup() {
+        for already_cancelled in [false, true] {
+            let (server, tmp, cwd, thread_id, board) = review_thread_fixture();
+            let id = board["id"].as_str().unwrap();
+            if already_cancelled {
+                assert_eq!(server.cancel_pending_reviews("hm-1", "Claude-1"), vec![id]);
+            } else {
+                std::fs::remove_file(board["path"].as_str().unwrap()).unwrap();
+            }
+            let result = server
+                .finalize_review_thread_guide(&cwd, "hm-1", "Claude-1", &thread_id, id, true)
+                .unwrap();
+            assert_eq!(result["state"], "cancelled");
+            assert_eq!(result["registered"], false);
+            assert_eq!(
+                crate::review_threads::read(&cwd, &thread_id)
+                    .unwrap()
+                    .thread
+                    .phase,
+                "guide_failed"
+            );
+            std::fs::remove_dir_all(tmp).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn review_thread_invalid_guide_cannot_reclaim_a_symlink_target() {
+        for link_directory in [false, true] {
+            let (server, tmp, cwd, thread_id, board) = review_thread_fixture();
+            let id = board["id"].as_str().unwrap();
+            let dir = PathBuf::from(board["dir"].as_str().unwrap());
+            let path = dir.join("review.md");
+            let seed = std::fs::read_to_string(&path).unwrap();
+            let outside = tmp.join("outside");
+            std::fs::create_dir(&outside).unwrap();
+            let target = outside.join("review.md");
+            std::fs::write(&target, &seed).unwrap();
+            if link_directory {
+                std::fs::remove_dir_all(&dir).unwrap();
+                std::os::unix::fs::symlink(&outside, &dir).unwrap();
+            } else {
+                std::fs::remove_file(&path).unwrap();
+                std::os::unix::fs::symlink(&target, &path).unwrap();
+            }
+            let result = server
+                .finalize_review_thread_guide(&cwd, "hm-1", "Claude-1", &thread_id, id, true)
+                .unwrap();
+            assert_eq!(result["state"], "cancelled");
+            assert!(result["reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("symlink_rejected:"));
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), seed);
+            assert_eq!(
+                crate::review_threads::read(&cwd, &thread_id)
+                    .unwrap()
+                    .thread
+                    .phase,
+                "guide_failed"
+            );
+            assert!(server.cancel_pending_reviews("hm-1", "Claude-1").is_empty());
+            std::fs::remove_dir_all(tmp).unwrap();
+        }
+    }
+
+    #[test]
+    fn review_thread_retry_rejects_stale_completion_and_wrong_parent_lane() {
+        let (server, tmp, cwd, thread_id, board) = review_thread_fixture();
+        let old_id = board["id"].as_str().unwrap();
+        server
+            .finalize_review_thread_guide(&cwd, "hm-1", "Claude-1", &thread_id, old_id, false)
+            .unwrap();
+        let retry = server
+            .review_new_for_thread("hm-1", "Claude-1", "Guide retry", "same snapshot")
+            .unwrap();
+        let new_id = retry["id"].as_str().unwrap();
+        crate::review_threads::attach_board(
+            &cwd,
+            &thread_id,
+            new_id,
+            retry["slug"].as_str().unwrap(),
+            retry["dir"].as_str().unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            retry["path"].as_str().unwrap(),
+            "# Guide\n\nReady to review.\n",
+        )
+        .unwrap();
+        for successful in [true, false] {
+            assert!(server
+                .finalize_review_thread_guide(
+                    &cwd, "hm-1", "Claude-1", &thread_id, old_id, successful,
+                )
+                .unwrap_err()
+                .starts_with("stale Guide completion:"));
+        }
+        assert!(server
+            .finalize_review_thread_guide(&cwd, "hm-1", "Codex-2", &thread_id, new_id, true)
+            .unwrap_err()
+            .contains("parent lane"));
+        let read = crate::review_threads::read(&cwd, &thread_id).unwrap();
+        assert_eq!(read.thread.phase, "preparing");
+        assert_eq!(read.thread.review_id.as_deref(), Some(new_id));
+        assert_eq!(
+            server
+                .finalize_review_thread_guide(&cwd, "hm-1", "Claude-1", &thread_id, new_id, true,)
+                .unwrap()["registered"],
+            true
+        );
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn review_thread_concurrent_finalization_has_one_first_registration() {
+        let (server, tmp, cwd, thread_id, board) = review_thread_fixture();
+        let id = board["id"].as_str().unwrap();
+        std::fs::write(
+            board["path"].as_str().unwrap(),
+            "# Guide\n\nReview this change.\n",
+        )
+        .unwrap();
+        let start = std::sync::Barrier::new(3);
+        let results = std::thread::scope(|scope| {
+            let run = || {
+                start.wait();
+                server
+                    .finalize_review_thread_guide(&cwd, "hm-1", "Claude-1", &thread_id, id, true)
+                    .unwrap()
+            };
+            let first = scope.spawn(run);
+            let second = scope.spawn(run);
+            start.wait();
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        assert_eq!(
+            results
+                .iter()
+                .filter(|value| value["registered"] == true)
+                .count(),
+            1
+        );
+        assert_eq!(
+            results
+                .iter()
+                .filter(|value| value["finalized"] == true)
+                .count(),
+            1
+        );
+        assert_eq!(
+            crate::review_threads::read(&cwd, &thread_id)
+                .unwrap()
+                .thread
+                .phase,
+            "ready"
+        );
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
     #[test]
     fn review_lifecycle_new_write_register() {
         let (server, tmp, _project) = review_server("life");
 
         let issued = server
-            .review_new(
+            .allocate_review(
                 "hm-1",
                 "Claude-1",
                 "Peering guard rewrite",
@@ -12385,12 +12103,14 @@ recommended: 2
 
         // Registering an unwritten review is refused: there is nothing to read.
         assert!(server
-            .review_register("hm-1", "Claude-1", &id)
+            .update_review("hm-1", "Claude-1", &id, true, || Ok(()))
             .unwrap_err()
             .starts_with("empty:"));
 
         std::fs::write(&path, format!("{seeded}{SAMPLE_REVIEW_BODY}")).unwrap();
-        let reg = server.review_register("hm-1", "Claude-1", &id).unwrap();
+        let reg = server
+            .update_review("hm-1", "Claude-1", &id, true, || Ok(()))
+            .unwrap();
         assert_eq!(reg["ok"], json!(true));
         assert_eq!(
             reg["registered"],
@@ -12414,23 +12134,23 @@ recommended: 2
 
         // A registered review can never be cancelled — the bundle is a record.
         assert!(server
-            .review_cancel("hm-1", "Claude-1", &id)
+            .cancel_review("hm-1", "Claude-1", &id)
             .unwrap_err()
             .starts_with("already_registered:"));
         assert!(dir.exists());
     }
 
     #[test]
-    fn review_new_suffixes_a_same_day_title_collision() {
+    fn review_allocation_suffixes_a_same_day_title_collision() {
         let (server, _tmp, _project) = review_server("collide");
         let a = server
-            .review_new("hm-1", "Claude-1", "same title", None)
+            .allocate_review("hm-1", "Claude-1", "same title", None)
             .unwrap();
         let b = server
-            .review_new("hm-1", "Claude-1", "same title", None)
+            .allocate_review("hm-1", "Claude-1", "same title", None)
             .unwrap();
         let c = server
-            .review_new("hm-1", "Claude-2", "same title", None)
+            .allocate_review("hm-1", "Claude-2", "same title", None)
             .unwrap();
         let slugs: Vec<&str> = [&a, &b, &c]
             .iter()
@@ -12449,61 +12169,77 @@ recommended: 2
     }
 
     #[test]
-    fn review_cancel_reclaims_only_an_untouched_bundle() {
+    fn review_cancellation_reclaims_only_an_untouched_bundle() {
         let (server, _tmp, _project) = review_server("cancel");
 
         // An untouched draft is reclaimed.
         let empty = server
-            .review_new("hm-1", "Claude-1", "abandoned", None)
+            .allocate_review("hm-1", "Claude-1", "abandoned", None)
             .unwrap();
         let empty_dir = PathBuf::from(empty["dir"].as_str().unwrap());
         server
-            .review_cancel("hm-1", "Claude-1", empty["id"].as_str().unwrap())
+            .cancel_review("hm-1", "Claude-1", empty["id"].as_str().unwrap())
             .unwrap();
         assert!(!empty_dir.exists(), "untouched bundle should be reclaimed");
 
         // A bundle the lane actually wrote into is KEPT: abandoning a draft must
         // never delete work.
         let written = server
-            .review_new("hm-1", "Claude-1", "half written", None)
+            .allocate_review("hm-1", "Claude-1", "half written", None)
             .unwrap();
         let written_dir = PathBuf::from(written["dir"].as_str().unwrap());
         let written_path = PathBuf::from(written["path"].as_str().unwrap());
         let stamp = std::fs::read_to_string(&written_path).unwrap();
         std::fs::write(&written_path, format!("{stamp}Some real analysis.\n")).unwrap();
         server
-            .review_cancel("hm-1", "Claude-1", written["id"].as_str().unwrap())
+            .cancel_review("hm-1", "Claude-1", written["id"].as_str().unwrap())
             .unwrap();
         assert!(written_dir.exists(), "written bundle must survive cancel");
         assert!(std::fs::read_to_string(&written_path)
             .unwrap()
             .contains("Some real analysis"));
+
+        // Even metadata-only edits are authored data, not the untouched seed.
+        let metadata = server
+            .allocate_review("hm-1", "Claude-1", "changed metadata", None)
+            .unwrap();
+        let metadata_path = metadata["path"].as_str().unwrap();
+        let draft = "---\ntitle: Human-edited draft\n---\n\n";
+        std::fs::write(metadata_path, draft).unwrap();
+        server
+            .cancel_review("hm-1", "Claude-1", metadata["id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(metadata_path).unwrap(), draft);
     }
 
     #[test]
-    fn review_new_enforces_pending_cap_per_lane() {
+    fn review_allocation_enforces_pending_cap_per_lane() {
         let (server, _tmp, _project) = review_server("cap");
         for i in 0..REVIEW_PENDING_PER_LANE_MAX {
             server
-                .review_new("hm-1", "Claude-1", &format!("draft {i}"), None)
+                .allocate_review("hm-1", "Claude-1", &format!("draft {i}"), None)
                 .unwrap();
         }
         assert!(server
-            .review_new("hm-1", "Claude-1", "one too many", None)
+            .allocate_review("hm-1", "Claude-1", "one too many", None)
             .unwrap_err()
             .starts_with("pending_cap:"));
         // The cap is per lane, not per harness.
         assert!(server
-            .review_new("hm-1", "Claude-2", "other lane", None)
+            .allocate_review("hm-1", "Claude-2", "other lane", None)
             .is_ok());
     }
 
     #[test]
-    fn review_register_rejects_another_lanes_id_without_leaking_the_path() {
+    fn review_registration_rejects_another_lanes_id_without_leaking_the_path() {
         let (server, _tmp, _project) = review_server("owner");
-        let issued = server.review_new("hm-1", "Claude-1", "mine", None).unwrap();
+        let issued = server
+            .allocate_review("hm-1", "Claude-1", "mine", None)
+            .unwrap();
         let id = issued["id"].as_str().unwrap();
-        let err = server.review_register("hm-1", "Codex-2", id).unwrap_err();
+        let err = server
+            .update_review("hm-1", "Codex-2", id, true, || Ok(()))
+            .unwrap_err();
         assert!(err.starts_with("not_found:"), "{err}");
         assert!(!err.contains(".krypton"), "path leaked: {err}");
     }
@@ -12512,7 +12248,7 @@ recommended: 2
     fn review_validate_rejects_a_symlinked_bundle() {
         let (server, tmp, _project) = review_server("symlink");
         let issued = server
-            .review_new("hm-1", "Claude-1", "linked", None)
+            .allocate_review("hm-1", "Claude-1", "linked", None)
             .unwrap();
         let id = issued["id"].as_str().unwrap();
         let path = PathBuf::from(issued["path"].as_str().unwrap());
@@ -12525,7 +12261,9 @@ recommended: 2
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, &path).unwrap();
 
-        let err = server.review_register("hm-1", "Claude-1", id).unwrap_err();
+        let err = server
+            .update_review("hm-1", "Claude-1", id, true, || Ok(()))
+            .unwrap_err();
         assert!(err.starts_with("symlink_rejected:"), "{err}");
 
         // And a symlinked BUNDLE DIRECTORY is refused too.
@@ -12542,7 +12280,9 @@ recommended: 2
     #[test]
     fn review_validate_enforces_the_size_cap() {
         let (server, _tmp, _project) = review_server("size");
-        let issued = server.review_new("hm-1", "Claude-1", "big", None).unwrap();
+        let issued = server
+            .allocate_review("hm-1", "Claude-1", "big", None)
+            .unwrap();
         let path = PathBuf::from(issued["path"].as_str().unwrap());
         std::fs::write(&path, "x".repeat(64)).unwrap();
         let root = reviews_root(
@@ -12574,6 +12314,12 @@ recommended: 2
 
         // The frontmatter stamp is metadata, not a block.
         assert_eq!(count_review_blocks("---\ntitle: x\n---\n").blocks, 0);
+        assert_eq!(count_review_blocks("---\r\ntitle: x\r\n---\r\n").blocks, 0);
+        assert!(!review_has_body("---\ntitle: x\n---\n\n```\n```\n"));
+        assert!(!review_has_body("---\ntitle: unfinished stamp\n"));
+        assert!(review_has_body(
+            "---\r\ntitle: x\r\n---\r\n\nเนื้อหาที่ต้องอ่าน\n"
+        ));
 
         // A nested fence inside a typed block cannot open a phantom one, and a
         // `- at:` outside a walkthrough is not a step.
@@ -12973,7 +12719,7 @@ recommended: 2
     fn review_bundle_file_commands_guard_the_path() {
         let (server, tmp, _project) = review_server("guard");
         let issued = server
-            .review_new("hm-1", "Claude-1", "guarded", None)
+            .allocate_review("hm-1", "Claude-1", "guarded", None)
             .unwrap();
         let dir = issued["dir"].as_str().unwrap().to_string();
 
@@ -13090,37 +12836,32 @@ recommended: 2
     }
 
     #[test]
-    fn bus_tools_include_the_review_board_trio() {
-        let tools = bus_tool_descriptors();
-        let names: Vec<&str> = tools
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|t| t["name"].as_str())
-            .collect();
-        for name in ["review_new", "review_register", "review_cancel"] {
-            assert!(names.contains(&name), "missing {name}");
+    fn retired_review_tools_are_absent_from_every_catalog() {
+        let reference = tools_json_payload();
+        for tools in [
+            bus_tool_descriptors_for_project(false),
+            bus_tool_descriptors_for_project(true),
+            reference["tools"].clone(),
+        ] {
+            let names: Vec<&str> = tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|tool| tool["name"].as_str())
+                .collect();
+            for retired in [
+                "mark_review_priority",
+                "review_outcome",
+                "review_new",
+                "review_register",
+                "review_cancel",
+            ] {
+                assert!(
+                    !names.contains(&retired),
+                    "retired tool advertised: {retired}"
+                );
+                assert!(!project_backed_bus_tool(retired));
+            }
         }
-        // The tool description is the whole discoverability mechanism, so it must
-        // carry the never-unsolicited guard and the concise-reading contract.
-        let new_tool = tools
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|t| t["name"] == "review_new")
-            .unwrap();
-        let description = new_tool["description"].as_str().unwrap();
-        assert!(description.contains("Do NOT compose one unsolicited"));
-        assert!(description.contains("Make the Board a SKIM, not an essay"));
-        assert!(description.contains("3–5 short bullets"));
-        assert!(description.contains("at most three short sentences"));
-        assert!(description.contains("Omit process narration"));
-        assert!(description.contains("review:walkthrough"));
-        // The Board is read by a Thai human, parsed by an English grammar, and
-        // filed under a directory named from the title — all three must be stated.
-        assert!(description.contains("NATURAL THAI"));
-        assert!(description.contains("Do NOT translate technical terms"));
-        assert!(description.contains("`blocking` / `non-blocking` / `suggestion`"));
-        assert!(description.contains("becomes the bundle's directory name"));
     }
 }

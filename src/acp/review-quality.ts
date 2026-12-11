@@ -3,9 +3,9 @@
 // A per-session, in-memory accumulation of a *summary* per #review round,
 // keyed by authoring lane. Under the "one lane edits, the others review"
 // workflow, the user wants to observe whether a lane keeps producing
-// bugs/bad design across successive reviews. The authoring lane self-reports
-// the blocker/warning totals (plus a subject label + reviewer count) at
-// synthesis time via the `review_outcome` MCP tool.
+// bugs/bad design across successive reviews. The harness records the parsed
+// blocker/warning totals, subject label, and reviewer count for each
+// `#review pass` round.
 //
 // Per ADR-0004 this is an **observation, not a score**: it keeps only the
 // summary — no stored diff size, no jump-back-to-transcript anchor, no verdict

@@ -1,6 +1,7 @@
 # Review Board — a composable, lane-authored review surface — Implementation Spec
 
 > Status: Implemented (2026-08-07)
+> Spec 420 retires Board MCP authoring and `#review board` / `#review pass board`. User-started Review threads retain host-issued, host-finalized Guides; existing Boards, archive reading, responses, and publication remain. Earlier tool contracts below are historical.
 > Date: 2026-08-07
 > Milestone: ACP harness — attention & review surfaces
 > Builds on: spec 39 / 137 (Markdown Viewer) · 133 / 134 / 149 (HTML artifacts + inline feedback) ·

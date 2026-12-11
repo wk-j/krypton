@@ -232,7 +232,6 @@ function LaneCardView({ lane, samples }: LaneCardProps): JSX.Element {
       <div className="lb-dashboard__chips">
         <Chip text={`attn ${attn}`} alert={attn > 0} />
         <Chip text={`rev ${lane.reviews || 0}`} />
-        <Chip text={`pri ${lane.highPriority || 0}`} />
         <Chip text={`peer ${lane.inboxDepth || 0}`} />
       </div>
       {loop ? <ReviewLoop loop={loop} /> : <div className="lb-dashboard__loop" hidden />}

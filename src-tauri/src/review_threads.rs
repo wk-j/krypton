@@ -478,14 +478,49 @@ pub fn mark_delivery(cwd: &str, id: &str, verdict_id: &str, state: &str) -> Resu
     atomic_json(&dir.join("thread.json"), &thread)
 }
 
-pub fn mark_guide(cwd: &str, id: &str, ready: bool) -> Result<(), String> {
+/// Serialize Guide completion with board attachment/retry. A completion belongs
+/// to one issued review id, not merely to the thread or its parent lane.
+pub fn finalize_guide(
+    cwd: &str,
+    id: &str,
+    review_id: &str,
+    lane_label: &str,
+    finalize: impl FnOnce(&mut dyn FnMut(bool) -> Result<(), String>) -> Result<Value, String>,
+) -> Result<Value, String> {
     let _guard = WRITE_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
         .map_err(|e| e.to_string())?;
     let (dir, mut thread) = load(cwd, id)?;
-    thread.phase = if ready { "ready" } else { "guide_failed" }.to_string();
-    atomic_json(&dir.join("thread.json"), &thread)
+    if thread.parent_lane_name != lane_label {
+        return Err("Guide parent lane does not match thread".to_string());
+    }
+    if thread.review_id.as_deref() != Some(review_id) {
+        return Err("stale Guide completion: review id does not match thread".to_string());
+    }
+    match thread.phase.as_str() {
+        "ready" | "guide_failed" => {
+            let ready = thread.phase == "ready";
+            return Ok(serde_json::json!({
+                "ok": ready,
+                "id": review_id,
+                "threadId": id,
+                "state": if ready { "registered" } else { "cancelled" },
+                "registered": false,
+                "finalized": false,
+            }));
+        }
+        "preparing" => {}
+        _ => return Err("thread is not awaiting a Guide".to_string()),
+    }
+    let mut persist = |ready| {
+        thread.phase = if ready { "ready" } else { "guide_failed" }.to_string();
+        atomic_json(&dir.join("thread.json"), &thread)
+    };
+    let mut value = finalize(&mut persist)?;
+    value["threadId"] = serde_json::json!(id);
+    value["finalized"] = serde_json::json!(true);
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -542,7 +577,11 @@ mod tests {
         )
         .expect("create");
         attach_board(cwd, &thread.id, "rev-1", "slug", "/tmp/review").expect("attach");
-        mark_guide(cwd, &thread.id, true).expect("guide ready");
+        finalize_guide(cwd, &thread.id, "rev-1", "Codex-1", |persist| {
+            persist(true)?;
+            Ok(serde_json::json!({ "state": "registered" }))
+        })
+        .expect("guide ready");
         save_draft(
             cwd,
             &thread.id,
@@ -624,7 +663,12 @@ mod tests {
             "Codex-1",
         )
         .expect("create");
-        mark_guide(cwd, &thread.id, true).expect("guide ready");
+        attach_board(cwd, &thread.id, "rev-1", "slug", "/tmp/review").expect("attach");
+        finalize_guide(cwd, &thread.id, "rev-1", "Codex-1", |persist| {
+            persist(true)?;
+            Ok(serde_json::json!({ "state": "registered" }))
+        })
+        .expect("guide ready");
         assert!(submit(
             cwd,
             &thread.id,

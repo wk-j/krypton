@@ -7,10 +7,10 @@ import type { ReviewLoopStop, ReviewerVerdict } from './review-loop';
 import type { HarnessLaneStatus, Reversibility } from './types';
 
 /** Bump on any breaking snapshot change; the dashboard drops other versions. */
-export const TELEMETRY_SCHEMA_VERSION = 4;
+export const TELEMETRY_SCHEMA_VERSION = 5;
 
 export type LaneStatus = HarnessLaneStatus;
-export type EventKind = 'status' | 'attention' | 'review' | 'priority' | 'peer' | 'lane' | 'loop';
+export type EventKind = 'status' | 'attention' | 'review' | 'peer' | 'lane' | 'loop';
 
 export interface TelemetryLane {
   id: string;
@@ -23,7 +23,6 @@ export interface TelemetryLane {
   inboxDepth: number;
   attnOpen: number;
   reviews: number;
-  highPriority: number;
   // spec 169 — resource status (current sample; history is accumulated client-side).
   cpuPercent: number | null; // total_cpu_percent, summed over the process tree (can exceed 100)
   rssMb: number | null; // total_rss_mb
@@ -109,7 +108,6 @@ export interface TelemetrySnapshot {
   generatedAt: number;
   attention: TelemetryAttention;
   reviewTotal: number;
-  highPriorityTotal: number;
   lanes: TelemetryLane[];
   foreignPeers: TelemetryForeignPeer[];
   recentEvents: TelemetryEvent[];

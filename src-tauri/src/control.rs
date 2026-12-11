@@ -76,7 +76,6 @@ pub const ADVERTISED_OPERATIONS: &[&str] = &[
     "lane.models",
     "review.outcomes",
     "diff.review-targets",
-    "diff.review-priority",
     "diff.review-send",
     "review.response",
     "xenon.push",

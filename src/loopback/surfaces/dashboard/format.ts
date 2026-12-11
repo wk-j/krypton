@@ -96,8 +96,6 @@ export function formatEvent(ev: TelemetryEvent): string {
       return formatDelta('attention queue', d);
     case 'review':
       return formatDelta('reviews', d);
-    case 'priority':
-      return formatDelta('high-priority hunks', d);
     case 'peer':
       return formatDelta('peer inbox', d);
     case 'lane':

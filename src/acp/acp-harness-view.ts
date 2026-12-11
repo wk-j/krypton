@@ -107,7 +107,6 @@ import type { HeatPanelProps } from './components/heat-panel';
 import { PlanPanel } from './components/plan-panel';
 import { QueueCard } from './components/queue-card';
 import { ReviewMatrixOverlay, type ReviewMatrixLane } from './components/review-matrix-overlay';
-import { ReviewPriorityOverlay, type ReviewPriorityLane } from './components/review-priority-overlay';
 import { ReviewThreadDialog } from './components/review-thread-dialog';
 import { SessionPicker } from './components/session-picker';
 import { SessionInfo, sessionInfoProps } from './components/session-info';
@@ -183,7 +182,6 @@ import type {
   PermissionOption,
   PlanEntry,
   ProviderErrorPayload,
-  ReviewPriorityRange,
   ReferenceGitChange,
   ReferenceGitSnapshot,
   StopReason,
@@ -193,7 +191,6 @@ import type {
 import { LaneBus } from './lane-bus';
 import { AttentionTriageStore } from './attention-triage';
 import { ReviewQualityStore } from './review-quality';
-import { ReviewPriorityStore } from './review-priority-store';
 import { DocArtifactRequestQueue } from './artifact-feedback';
 import { DiffReviewQueue } from './diff-review';
 import {
@@ -322,7 +319,6 @@ import {
 import {
   parseReviewCommandArgs,
   reviewRequestPrompt,
-  takeBoardToken,
   REVIEW_INTENT_CAP,
   type ReviewSubject,
 } from './review';
@@ -459,7 +455,6 @@ import {
   formatShortTime,
   loadHomeDir,
   makeId,
-  parseReviewFindings,
   pathToFileUri,
   basename,
   shortId,
@@ -1449,8 +1444,6 @@ export class AcpHarnessView implements ContentView {
   private lastPublishedTier: AttentionTier | null = null;
   /** spec 146: last review count published to the footer; dedupes the signal. */
   private lastPublishedReviews = -1;
-  /** spec 162: last review-priority high-count published to the footer; dedupes. */
-  private lastPublishedPriority = -1;
   /** spec 218: serialized lane roster last reported to the window status bar;
    * dedupes the per-render notify. `null` = nothing reported yet. */
   private lastLaneMarksKey: string | null = null;
@@ -1496,16 +1489,6 @@ export class AcpHarnessView implements ContentView {
   private reviewMatrixSelectedRowIndex = 0;
   /** Index of the expanded findings detail row within the selected lane, or null. */
   private reviewMatrixExpandedRowIndex: number | null = null;
-  private reviewOutcomeUnlisten: UnlistenFn | null = null;
-  /** spec 160/162: latest diff review-priority report per authoring lane. The
-   *  Diff Window pulls a merged snapshot on open / refresh via the
-   *  `diff.review-priority` control op; the footer + summon overlay (spec 162)
-   *  read the same store. Session-only, dropped when the lane closes or the view
-   *  disposes. */
-  private reviewPriorityStore = new ReviewPriorityStore(this.laneBus);
-  private reviewPriorityOverlayOpen = false;
-  private reviewPrioritySelectedLaneIndex = 0;
-  private reviewPriorityUnlisten: UnlistenFn | null = null;
   /** spec 180: the designated Orchestrator seat (≤1 per harness). A prompt-free
    *  badge field — NOT `pollyBuiltinRole`, which injects a prompt. Autonomy stays
    *  opt-in via `#polly`. Cleared when the seat lane closes/stops. */
@@ -1557,6 +1540,13 @@ export class AcpHarnessView implements ContentView {
    *  and is rediscovered by the picker's directory walk. */
   private reviews = new Map<string, HarnessReviewRecord>();
   private reviewThreadsByReviewId = new Map<string, string>();
+  /** A Guide belongs to one issued bundle and one lane generation, never the next turn. */
+  private readonly reviewGuideTurns = new Map<string, {
+    threadId: string;
+    reviewId: string;
+    spawnEpoch: number;
+    finishing: boolean;
+  }>();
   private reviewThreadCounts = new Map<string, number>();
   private reviewThreadPickerCancel: (() => void) | null = null;
   private pendingThreadVerdicts = new Map<string, {
@@ -1758,7 +1748,6 @@ export class AcpHarnessView implements ContentView {
   private metricsOverlay!: MetricsOverlay;
   private triageOverlay!: TriageOverlay;
   private reviewMatrixOverlay!: ReviewMatrixOverlay;
-  private reviewPriorityOverlay!: ReviewPriorityOverlay;
   private orchestratorConsole!: OrchestratorConsole;
   private lanePicker!: LanePicker;
   private modelPicker!: ModelPicker;
@@ -1974,11 +1963,6 @@ export class AcpHarnessView implements ContentView {
         // overlay, if open) whenever a round is recorded or a lane is dropped.
         this.renderReviewGaugeEl();
         if (this.reviewMatrixOverlayOpen) this.renderReviewMatrixOverlayEl();
-      } else if (e.type === 'review:priority') {
-        // spec 162: refresh the neutral footer priority indicator (and the
-        // roll-up overlay, if open) whenever a lane re-reports or is dropped.
-        this.publishReviewPriority(this.reviewPriorityStore.highCount());
-        if (this.reviewPriorityOverlayOpen) this.renderReviewPriorityOverlayEl();
       }
     });
     this.buildDOM();
@@ -2165,7 +2149,6 @@ export class AcpHarnessView implements ContentView {
       lanes: () => this.lanes,
       triageStore: this.triageStore,
       reviewQualityStore: this.reviewQualityStore,
-      reviewPriorityStore: this.reviewPriorityStore,
       metricsFor: (laneId) => this.laneResourceSample(laneId),
       reviewLoopFor: (laneId) => this.reviewLoopCtl.telemetry(laneId),
     });
@@ -2222,13 +2205,6 @@ export class AcpHarnessView implements ContentView {
         : null;
       const def = activeName ?? (lanes.length === 1 ? lanes[0].displayName : null);
       return { lanes, default: def };
-    }
-    // spec 160: pull the merged review-priority snapshot for this harness's
-    // lanes. A pull (no broadcast), like diff.review-targets — the Diff Window
-    // gets a fresh snapshot on open and on each refresh. Reports from lanes that
-    // have since closed are dropped (their reports were removed on close).
-    if (operation === 'diff.review-priority') {
-      return { ranges: this.reviewPriorityStore.allRanges() };
     }
     // spec 211: deliver a Review Board response to the authoring lane. Note the
     // split of duties: the FILE WRITE is the Board's own job and already happened
@@ -2317,6 +2293,9 @@ export class AcpHarnessView implements ContentView {
       });
       const path = `${thread.repoRoot}/.krypton/review-threads/${threadId}/snapshot.diff`;
       const retried = { ...thread, reviewId: created.reviewId };
+      this.reviewGuideTurns.set(lane.id, {
+        threadId, reviewId: created.reviewId, spawnEpoch: lane.spawnEpoch, finishing: false,
+      });
       try {
         const started = await this.enqueueSystemPrompt(
           lane, reviewThreadGuidePrompt(retried, path, created.reviewPath),
@@ -2324,6 +2303,9 @@ export class AcpHarnessView implements ContentView {
         );
         if (!started) throw new Error('lane became busy before Guide turn');
       } catch (error) {
+        if (this.reviewGuideTurns.get(lane.id)?.reviewId === created.reviewId) {
+          this.reviewGuideTurns.delete(lane.id);
+        }
         await invoke('review_thread_cancel_guide', {
           cwd, harnessId: this.harnessMemoryId,
           laneLabel: lane.displayName, threadId, reviewId: created.reviewId,
@@ -2923,8 +2905,12 @@ export class AcpHarnessView implements ContentView {
       if (lane.spawnEpoch !== promptEpoch || lane.client !== promptClient) return;
       this.uiGenerations.delete(lane.id);
       this.steerCtl.onPromptFailed(lane); // spec 278
-      this.setLaneStatus(lane, 'error');
       lane.error = String(e);
+      if (this.reviewGuideTurns.has(lane.id)) {
+        this.finishTurn(lane, 'cancelled', String(e));
+      } else {
+        this.setLaneStatus(lane, 'error');
+      }
       // spec 143: the turn never started — clear the arm so it cannot leak into a
       // later manual turn (this catch does not get the normal turn-end reset).
       lane.peerAutoAcceptForTurn = false;
@@ -3283,116 +3269,9 @@ export class AcpHarnessView implements ContentView {
     });
 
     await this.ticketCtl.subscribe();
-
-    // spec 146: the authoring lane self-reports a #review summary at synthesis
-    // time. All fields are self-reported (no git collection, no session state) —
-    // we just record the summary row, mirroring the attention_flag round-trip.
-    type ReviewOutcomeEvent = {
-      fromLaneId: string; // display name from Rust
-      blockers: number;
-      warnings: number;
-      reviewerCount: number;
-      subjectLabel: string;
-      findings?: unknown;
-      harnessId?: string;
-      requestId?: string;
-    };
-    this.reviewOutcomeUnlisten = await listen<ReviewOutcomeEvent>('acp-review-outcome', (e) => {
-      const env = e.payload;
-      const requestId = env.requestId;
-      if (!this.harnessMemoryId || env.harnessId !== this.harnessMemoryId) return;
-      const reply = (result: { recorded: boolean; reason?: string }): void => {
-        if (!requestId) return;
-        void invoke('acp_bus_reply', { requestId, result }).catch((err) => {
-          console.warn('acp_bus_reply (review_outcome) failed', err);
-        });
-      };
-      const outcome = this.handleReviewOutcome(env);
-      reply(outcome);
-      if (outcome.recorded) {
-        this.recordJournal(
-          env.fromLaneId,
-          'review',
-          `${env.subjectLabel} — ${env.blockers} blockers, ${env.warnings} warnings, ${env.reviewerCount} reviewers`,
-          {
-            blockers: env.blockers,
-            warnings: env.warnings,
-            reviewerCount: env.reviewerCount,
-            subjectLabel: env.subjectLabel,
-          },
-        );
-      }
-    });
-
-    // spec 160: the authoring lane self-reports diff review-priority ranges at
-    // end-of-turn. Store the latest report per lane; the Diff Window pulls a
-    // merged snapshot on open / refresh. Mirrors the review_outcome round-trip.
-    type ReviewPriorityEvent = {
-      fromLaneId: string; // display name from Rust
-      ranges: ReviewPriorityRange[];
-      harnessId?: string;
-      requestId?: string;
-    };
-    this.reviewPriorityUnlisten = await listen<ReviewPriorityEvent>('acp-review-priority', (e) => {
-      const env = e.payload;
-      const requestId = env.requestId;
-      if (!this.harnessMemoryId || env.harnessId !== this.harnessMemoryId) return;
-      const reply = (result: { recorded: boolean; reason?: string }): void => {
-        if (!requestId) return;
-        void invoke('acp_bus_reply', { requestId, result }).catch((err) => {
-          console.warn('acp_bus_reply (mark_review_priority) failed', err);
-        });
-      };
-      reply(this.handleReviewPriority(env));
-    });
   }
 
-  /**
-   * spec 160: record (or replace) one authoring lane's diff review-priority
-   * report. The latest call wins — the working diff is cumulative state, so the
-   * freshest read is the one the Window should triage by. An empty `ranges`
-   * array clears the lane's report (reverts its hunks to the full diff).
-   */
-  private handleReviewPriority(env: {
-    fromLaneId: string;
-    ranges: ReviewPriorityRange[];
-  }): { recorded: boolean; reason?: string } {
-    const lane = this.lanes.find((l) => l.displayName === env.fromLaneId);
-    if (!lane) return { recorded: false, reason: 'unknown_sender' };
-    const ranges = Array.isArray(env.ranges) ? env.ranges : [];
-    // The store emits `review:priority`, which drives the footer + overlay
-    // refresh via the LaneBus subscription (spec 162).
-    this.reviewPriorityStore.record(lane.id, ranges);
-    return { recorded: true };
-  }
-
-  /**
-   * spec 146: record one self-reported #review summary against the authoring
-   * (convening) lane. Synchronous — there is no git collection or anchor to
-   * mint, so we record and reply immediately.
-   */
-  private handleReviewOutcome(env: {
-    fromLaneId: string;
-    blockers: number;
-    warnings: number;
-    reviewerCount: number;
-    subjectLabel: string;
-    findings?: unknown;
-  }): { recorded: boolean; reason?: string } {
-    const lane = this.lanes.find((l) => l.displayName === env.fromLaneId);
-    if (!lane) return { recorded: false, reason: 'unknown_sender' };
-    this.recordReviewOutcomeFor(lane, {
-      subjectLabel: env.subjectLabel,
-      reviewerCount: env.reviewerCount,
-      blockers: env.blockers,
-      warnings: env.warnings,
-      findings: parseReviewFindings(env.findings),
-    });
-    return { recorded: true };
-  }
-
-  /** spec 146 matrix row + transcript line. Shared by the lane's `review_outcome`
-   *  self-report and the harness-parsed `#review pass` rounds (spec 276). */
+  /** Matrix row + transcript line for harness-parsed `#review pass` rounds. */
   private recordReviewOutcomeFor(
     lane: HarnessLane,
     outcome: {
@@ -3755,6 +3634,9 @@ export class AcpHarnessView implements ContentView {
         (this.reviewThreadCounts.get(read.thread.parentSessionId) ?? 0) + 1,
       );
       const path = `${read.thread.repoRoot}/.krypton/review-threads/${created.threadId}/snapshot.diff`;
+      this.reviewGuideTurns.set(lane.id, {
+        threadId: created.threadId, reviewId: created.reviewId, spawnEpoch: lane.spawnEpoch, finishing: false,
+      });
       const started = await this.enqueueSystemPrompt(
         lane,
         reviewThreadGuidePrompt(read.thread, path, created.reviewPath),
@@ -3764,6 +3646,9 @@ export class AcpHarnessView implements ContentView {
       if (!started) throw new Error('lane became busy before Guide turn');
     } catch (error) {
       if (issued && this.harnessMemoryId) {
+        if (this.reviewGuideTurns.get(lane.id)?.reviewId === issued.reviewId) {
+          this.reviewGuideTurns.delete(lane.id);
+        }
         await invoke('review_thread_cancel_guide', {
           cwd, harnessId: this.harnessMemoryId,
           laneLabel: lane.displayName, threadId: issued.threadId,
@@ -3797,11 +3682,11 @@ export class AcpHarnessView implements ContentView {
       return;
     }
 
-    // spec 300: a leading `board` asks for a Review Board; the default reports
-    // the synthesis as turn text. Then split `<lane> ... -- <docpath | note>`:
-    // tokens before `--` name reviewers, the tail is a doc path or focus note.
-    const { board, rest: reviewArgs } = takeBoardToken(rest);
-    const { nameTokens, tail } = parseReviewCommandArgs(reviewArgs);
+    if (rest[0]?.trim().toLowerCase() === 'board') {
+      this.flashChip('#review board is no longer supported; use #review');
+      return;
+    }
+    const { nameTokens, tail } = parseReviewCommandArgs(rest);
     const { reviewers, skipped } = this.resolveReviewers(lane, nameTokens);
     if (reviewers.length === 0) {
       this.flashChip('#review: no reviewable lanes');
@@ -3845,13 +3730,12 @@ export class AcpHarnessView implements ContentView {
       subject,
       intent: this.collectReviewIntent(lane),
       note,
-      board,
     });
     // Lane is already reserved (busy) — send directly via dispatchTurn rather than
     // enqueueSystemPrompt (whose idle/awaiting_peer guard would now reject it).
     await this.dispatchTurn(lane, prompt);
     this.flashChip(
-      `#review${board ? ' board' : ''} → ${reviewerNames.join(', ')}${skipped.length ? ` · skipped: ${skipped.join(', ')}` : ''}`,
+      `#review → ${reviewerNames.join(', ')}${skipped.length ? ` · skipped: ${skipped.join(', ')}` : ''}`,
     );
   }
 
@@ -4560,18 +4444,6 @@ export class AcpHarnessView implements ContentView {
         disabledReason: () => 'no reviews recorded yet',
       },
       {
-        // spec 162: review-priority roll-up overlay. `/` is the next free key in
-        // the bottom punctuation cluster (`; ' , .`) where the harness overlays
-        // live. Read-only; inside, j/k switch lane.
-        key: '/',
-        label: 'Review Priority',
-        icon: 'flag',
-        group: 'Harness',
-        run: () => this.openReviewPriorityOverlay(),
-        isEnabled: () => this.reviewPriorityStore.lanesWithReports().length > 0,
-        disabledReason: () => 'no reading priority reported',
-      },
-      {
         // spec 180 shipped with no leader key (`o`/`O`, the "orchestrator"
         // mnemonic, are reserved *global* leader keys). Per the spec-124/127/128
         // precedent of substituting a free symbol, the backtick `` ` `` — the one
@@ -4683,11 +4555,6 @@ export class AcpHarnessView implements ContentView {
     if (this.reviewMatrixOverlayOpen) {
       e.preventDefault();
       this.handleReviewMatrixKey(e);
-      return true;
-    }
-    if (this.reviewPriorityOverlayOpen) {
-      e.preventDefault();
-      this.handleReviewPriorityKey(e);
       return true;
     }
     // The console captures keys only while it is the visible top surface. When a
@@ -5291,6 +5158,7 @@ export class AcpHarnessView implements ContentView {
   }
 
   dispose(): void {
+    this.reviewGuideTurns.clear();
     this.permissionCountDisposed = true;
     this.nativeDropUnlisten?.();
     this.nativeDropUnlisten = null;
@@ -5335,7 +5203,6 @@ export class AcpHarnessView implements ContentView {
     this.metricsOverlay?.dispose();
     this.triageOverlay?.dispose();
     this.reviewMatrixOverlay?.dispose();
-    this.reviewPriorityOverlay?.dispose();
     this.orchestratorConsole?.dispose();
     this.lanePicker?.dispose();
     this.modelPicker?.dispose();
@@ -5372,8 +5239,6 @@ export class AcpHarnessView implements ContentView {
     this.publishAttention(0, null);
     // spec 146: clear the footer review-count indicator — the harness is going away.
     this.publishReviews(0);
-    // spec 162: clear the footer review-priority indicator — going away.
-    this.publishReviewPriority(0);
     // spec 180: drop the orchestrator console's live lane-bus subscription.
     this.orchestratorLaneBusUnsub?.();
     this.orchestratorLaneBusUnsub = null;
@@ -5445,18 +5310,7 @@ export class AcpHarnessView implements ContentView {
     }
     this.ticketCtl.dispose();
     this.dock.dispose();
-    if (this.reviewOutcomeUnlisten) {
-      this.reviewOutcomeUnlisten();
-      this.reviewOutcomeUnlisten = null;
-    }
-    if (this.reviewPriorityUnlisten) {
-      this.reviewPriorityUnlisten();
-      this.reviewPriorityUnlisten = null;
-    }
     this.reviewLoopCtl.dispose();
-    // The store is a private member GC'd with the view, and dispose already
-    // re-published `highCount: 0` to the footer above — no explicit clear needed
-    // (mirrors ReviewQualityStore; OpenCode-1 review W2).
     if (this.peerListUnlisten) {
       this.peerListUnlisten();
       this.peerListUnlisten = null;
@@ -5659,7 +5513,6 @@ export class AcpHarnessView implements ContentView {
 
   private openTriageOverlay(): void {
     this.closeReviewMatrixOverlay(); // mutual-exclude: never stack the full-screen overlays
-    this.closeReviewPriorityOverlay();
     this.triageOverlayOpen = true;
     this.triageRedirect = null;
     const open = this.triageStore.openItems();
@@ -5840,7 +5693,6 @@ export class AcpHarnessView implements ContentView {
   private openReviewMatrixOverlay(): void {
     if (this.reviewQualityStore.totalReviews() === 0) return;
     this.closeTriageOverlay(); // mutual-exclude: never stack the full-screen overlays
-    this.closeReviewPriorityOverlay();
     this.reviewMatrixOverlayOpen = true;
     const lanes = this.reviewQualityStore.lanesWithHistory();
     this.reviewMatrixSelectedLaneIndex = Math.min(
@@ -5975,83 +5827,6 @@ export class AcpHarnessView implements ContentView {
     }
   }
 
-  // ── spec 162: review-priority roll-up overlay + footer indicator ──────────
-
-  private openReviewPriorityOverlay(): void {
-    if (this.reviewPriorityStore.lanesWithReports().length === 0) return;
-    this.closeTriageOverlay(); // mutual-exclude: never stack the full-screen overlays
-    this.closeReviewMatrixOverlay();
-    this.reviewPriorityOverlayOpen = true;
-    const lanes = this.reviewPriorityStore.lanesWithReports();
-    this.reviewPrioritySelectedLaneIndex = Math.min(
-      this.reviewPrioritySelectedLaneIndex,
-      Math.max(0, lanes.length - 1),
-    );
-    this.renderReviewPriorityOverlayEl();
-    this.syncOrchestratorConsoleVisibility();
-  }
-
-  private closeReviewPriorityOverlay(): void {
-    if (!this.reviewPriorityOverlayOpen) return;
-    this.reviewPriorityOverlayOpen = false;
-    this.renderReviewPriorityOverlayEl();
-    this.syncOrchestratorConsoleVisibility();
-  }
-
-  /** spec 162: surface the count of `high` review-priority ranges on the global
-   * footer. Deduped so a no-op does not churn the footer. Neutral — never
-   * coloured; an advisory reading hint, not an action queue (ADR-0009). */
-  private publishReviewPriority(highCount: number): void {
-    if (highCount === this.lastPublishedPriority) return;
-    this.lastPublishedPriority = highCount;
-    this.viewBus?.publishSignal({
-      kind: 'review:priority',
-      source: SYSTEM_SOURCE,
-      value: { sourceId: this.attentionSourceId, highCount },
-    });
-  }
-
-  private renderReviewPriorityOverlayEl(): void {
-    const laneIds = this.reviewPriorityStore.lanesWithReports();
-    if (this.reviewPrioritySelectedLaneIndex >= laneIds.length) {
-      this.reviewPrioritySelectedLaneIndex = Math.max(0, laneIds.length - 1);
-    }
-    const lanes = laneIds.map((laneId): ReviewPriorityLane => ({
-      id: laneId,
-      label: this.lanes.find((l) => l.id === laneId)?.displayName ?? laneId,
-      highCount: this.reviewPriorityStore.highCountFor(laneId),
-    }));
-    const selected = lanes[this.reviewPrioritySelectedLaneIndex];
-    this.reviewPriorityOverlay.update({
-      open: this.reviewPriorityOverlayOpen,
-      lanes,
-      selectedIndex: this.reviewPrioritySelectedLaneIndex,
-      report: selected ? this.reviewPriorityStore.reportFor(selected.id) ?? null : null,
-      onAutoClose: (): void => {
-        this.reviewPriorityOverlayOpen = false;
-      },
-    });
-  }
-
-  /** Overlay key handling. Read-only: j/k switch lane, Esc/q close. */
-  private handleReviewPriorityKey(e: KeyboardEvent): void {
-    if (e.key === 'Escape' || e.key === 'q') {
-      this.closeReviewPriorityOverlay();
-      return;
-    }
-    const lanes = this.reviewPriorityStore.lanesWithReports();
-    if (lanes.length < 2) return;
-    if (e.key === 'j' || e.key === 'ArrowDown') {
-      this.reviewPrioritySelectedLaneIndex =
-        (this.reviewPrioritySelectedLaneIndex + 1) % lanes.length;
-      this.renderReviewPriorityOverlayEl();
-    } else if (e.key === 'k' || e.key === 'ArrowUp') {
-      this.reviewPrioritySelectedLaneIndex =
-        (this.reviewPrioritySelectedLaneIndex - 1 + lanes.length) % lanes.length;
-      this.renderReviewPriorityOverlayEl();
-    }
-  }
-
   // ── spec 180: orchestrator console (in-app, acting) ──────────────────────
 
   /** The lane currently holding the orchestrator seat, or null. Resolved each
@@ -6081,7 +5856,6 @@ export class AcpHarnessView implements ContentView {
     if (!this.orchestratorLane()) this.designateOrchestrator(lane);
     this.closeTriageOverlay(); // mutual-exclude: never stack full-screen overlays
     this.closeReviewMatrixOverlay();
-    this.closeReviewPriorityOverlay();
     this.orchestratorConsoleOpen = true;
     this.orchestratorDispatch = null;
     this.orchestratorSeatPrompt = null;
@@ -6123,7 +5897,6 @@ export class AcpHarnessView implements ContentView {
       || this.sessionPicker.open
       || this.triageOverlayOpen
       || this.reviewMatrixOverlayOpen
-      || this.reviewPriorityOverlayOpen
       || this.metricsPanelOpen
       || this.memoryDrawerOpen;
   }
@@ -6216,13 +5989,11 @@ export class AcpHarnessView implements ContentView {
   private orchestratorCardProps(lane: HarnessLane, seatId: string | null): OrchestratorSeatCard {
     const isSeat = lane.id === seatId;
     const triageOpen = this.triageStore.openItems().filter((i) => i.laneId === lane.id).length;
-    const high = this.reviewPriorityStore.highCountFor(lane.id);
     const inbox = this.coordinator.inboxDepth(lane.id);
     const tags: OrchestratorTag[] = [];
     if (isSeat) tags.push({ kind: 'badge', text: '◆ orchestrator' });
     if (inbox > 0) tags.push({ kind: 'tag', text: `inbox ${inbox}` });
     if (triageOpen > 0) tags.push({ kind: 'attn', text: `⚑ ${triageOpen}` });
-    if (high > 0) tags.push({ kind: 'tag', text: `diff ${high}` });
     if (lane.pendingComputerCommands.length > 0) tags.push({ kind: 'perm', text: '⚠ remote' });
     if (lane.pendingPermissions.length > 0) tags.push({ kind: 'perm', text: '⚠ perm' });
     if (lane.pendingQuestions.length > 0) tags.push({ kind: 'perm', text: '? ask' });
@@ -6790,10 +6561,6 @@ export class AcpHarnessView implements ContentView {
     // spec 146: review-quality-matrix overlay (summon-on-demand, read-only).
     this.reviewMatrixOverlay = new ReviewMatrixOverlay();
     body.appendChild(this.reviewMatrixOverlay.el);
-
-    // spec 162: review-priority roll-up overlay (summon-on-demand, read-only).
-    this.reviewPriorityOverlay = new ReviewPriorityOverlay();
-    body.appendChild(this.reviewPriorityOverlay.el);
 
     // spec 194: `#ticket` picker — its own modal dialog, not a composer popup.
     this.ticketCtl.mountOverlay(body);
@@ -9112,6 +8879,47 @@ export class AcpHarnessView implements ContentView {
   }
 
   private finishTurn(lane: HarnessLane, stopReason: StopReason, reason?: string): void {
+    const guide = this.reviewGuideTurns.get(lane.id);
+    if (!guide) {
+      this.completeTurn(lane, stopReason, reason);
+      return;
+    }
+    if (guide.finishing) return;
+    guide.finishing = true;
+    const finalize = async (): Promise<void> => {
+      let event: (ReviewEventPayload & { finalized: boolean }) | null = null;
+      try {
+        event = await invoke<ReviewEventPayload & { finalized: boolean }>('review_thread_finalize_guide', {
+          cwd: this.projectDir,
+          harnessId: this.harnessMemoryId,
+          laneLabel: lane.displayName,
+          threadId: guide.threadId,
+          reviewId: guide.reviewId,
+          successful: stopReason === 'end_turn' && reason === undefined && !lane.error &&
+            lane.cancelRequestedAt == null,
+        });
+      } catch (error) {
+        if (this.reviewGuideTurns.get(lane.id) !== guide || lane.spawnEpoch !== guide.spawnEpoch) return;
+        await invoke('review_thread_cancel_guide', {
+          cwd: this.projectDir,
+          harnessId: this.harnessMemoryId,
+          laneLabel: lane.displayName,
+          threadId: guide.threadId,
+          reviewId: guide.reviewId,
+        }).catch((cancelError: unknown) => console.warn('[review-thread] Guide cleanup failed', cancelError));
+        this.appendNotice(lane, {
+          source: 'review', action: 'guide failed', tone: 'fault', subject: errorText(error),
+        });
+      }
+      if (this.reviewGuideTurns.get(lane.id) !== guide || lane.spawnEpoch !== guide.spawnEpoch) return;
+      if (event?.finalized) this.handleReviewEvent(event);
+      this.reviewGuideTurns.delete(lane.id);
+      this.completeTurn(lane, stopReason, reason);
+    };
+    void finalize();
+  }
+
+  private completeTurn(lane: HarnessLane, stopReason: StopReason, reason?: string): void {
     this.sealStreaming(lane);
     // spec 370: OMP reports nothing for a background job once the turn is over.
     this.markBackgroundCardsLastReported(lane);
@@ -9200,6 +9008,9 @@ export class AcpHarnessView implements ContentView {
     if (uiGeneration && repairPrompt === null) {
       this.publishStream(lane, 'stop', { type: 'stop', stopReason, reason });
     }
+    // Close grants before idle can synchronously start a queued or peer turn.
+    this.cancelPendingArtifactsForLane(lane);
+    this.cancelPendingReviewsForLane(lane);
     if (lane.error) {
       this.setLaneStatus(lane, 'error');
     } else if (repairPrompt !== null && uiGeneration) {
@@ -9221,10 +9032,6 @@ export class AcpHarnessView implements ContentView {
       if (this.triageOverlayOpen) this.renderTriageOverlayEl();
     }
     lane.flaggedThisTurn = false;
-    // spec 133: a pending artifact carries a write grant and must not outlive
-    // the turn — cancel any the lane created but never registered.
-    this.cancelPendingArtifactsForLane(lane);
-    this.cancelPendingReviewsForLane(lane);
     this.updateComposerTick();
     if (stopReason !== 'end_turn' && stopReason !== 'cancelled') {
       this.appendNotice(lane, {
@@ -9822,14 +9629,6 @@ export class AcpHarnessView implements ContentView {
     });
   }
 
-  private async markReviewThreadGuide(threadId: string, ready: boolean): Promise<void> {
-    if (!this.projectDir) return;
-    await invoke('review_thread_mark_guide', {
-      cwd: this.projectDir, threadId, ready,
-    });
-    this.publishReviewThreadStatus(threadId);
-  }
-
   /** Apply a Rust review registry event: update the mirror + the card. */
   private handleReviewEvent(payload: ReviewEventPayload): void {
     const { id, laneLabel, state } = payload;
@@ -9861,16 +9660,15 @@ export class AcpHarnessView implements ContentView {
     };
     this.reviews.set(id, record);
     if (state === 'pending') return;
-    if (threadId && this.projectDir && state === 'registered') {
-      void this.markReviewThreadGuide(threadId, true)
-        .catch((error) => console.warn('[review-thread] guide status update failed', error));
-    }
+    if (threadId) this.publishReviewThreadStatus(threadId);
     if (payload.registered === false) {
       this.updateReviewCard(record);
       return;
     }
     this.raiseReviewCard(record);
-    if (payload.registered === true) void this.autoPushRegisteredReview(record);
+    if (payload.registered === true && existing?.state !== 'registered_live') {
+      void this.autoPushRegisteredReview(record);
+    }
   }
 
   /** spec 293: publish one freshly written handoff when `auto_push` lists `handoff`. */
@@ -10022,7 +9820,7 @@ export class AcpHarnessView implements ContentView {
 
   /** Re-read `review.md` after observing an edit; refresh the card's counts. */
   private async refreshReview(record: HarnessReviewRecord): Promise<void> {
-    if (!this.harnessMemoryId) return;
+    if (!this.harnessMemoryId || record.state === 'pending') return;
     try {
       const result = await invoke<{
         blocks: number;
@@ -10074,24 +9872,25 @@ export class AcpHarnessView implements ContentView {
    *  grant). Registered reviews survive across turns — the bundle is the
    *  deliverable, and the human may not have read it yet. */
   private cancelPendingReviewsForLane(lane: HarnessLane): void {
+    this.reviewGuideTurns.delete(lane.id);
     let hadPending = false;
     for (const [id, record] of this.reviews) {
-      if (record.laneLabel === lane.displayName && record.state === 'pending') {
-        this.reviews.delete(id);
+      if (record.laneLabel !== lane.displayName || record.state !== 'pending') continue;
+      this.reviews.delete(id);
+      const threadId = this.reviewThreadsByReviewId.get(id);
+      if (threadId && this.projectDir && this.harnessMemoryId) {
+        void invoke('review_thread_cancel_guide', {
+          cwd: this.projectDir, harnessId: this.harnessMemoryId,
+          laneLabel: lane.displayName, threadId, reviewId: id,
+        }).catch((error: unknown) => console.warn('[review-thread] Guide cancellation failed', error));
+      } else {
         hadPending = true;
       }
     }
     if (!hadPending || !this.harnessMemoryId) return;
-    void invoke<string[]>('acp_cancel_pending_reviews', {
+    void invoke('acp_cancel_pending_reviews', {
       harnessId: this.harnessMemoryId,
       laneLabel: lane.displayName,
-    }).then((cancelled) => {
-      if (!this.projectDir) return;
-      for (const id of cancelled) {
-        const threadId = this.reviewThreadsByReviewId.get(id);
-        if (!threadId) continue;
-        void this.markReviewThreadGuide(threadId, false).catch(() => undefined);
-      }
     }).catch(() => undefined);
   }
 
@@ -10654,10 +10453,6 @@ export class AcpHarnessView implements ContentView {
     this.docsArtifactQueue.dropLane(lane.id);
     this.diffReviewQueue.dropLane(lane.id);
     this.annotationQueue.dropLane(lane.id);
-    // spec 160: the lane's diff review-priority report describes a diff its now
-    // dead session produced — drop it so the Diff Window stops triaging by it.
-    // The store re-emits `review:priority`, ticking the footer/overlay down.
-    this.reviewPriorityStore.onLaneClosed(lane.id);
   }
 
   private describePermission(lane: HarnessLane, permission: HarnessPermission): PermissionPayload {
@@ -17175,7 +16970,6 @@ export class AcpHarnessView implements ContentView {
       || this.ticketCtl.ticketPicker !== null
       || this.triageOverlayOpen
       || this.reviewMatrixOverlayOpen
-      || this.reviewPriorityOverlayOpen
       || this.orchestratorConsoleOpen
       || this.metricsPanelOpen
       || this.openHintMode

@@ -147,10 +147,7 @@ export function pollyRequestPrompt(input: PollyRequestPromptInput): string {
       'Do not give reviewers the implementer transcript or ambient worker context.',
   );
   lines.push(
-    '5. Synthesize — cluster blockers; call `review_outcome` once per review round; `attention_flag` ' +
-      'unresolved forks; never auto-commit or auto-merge. When calling `review_outcome`, include structured ' +
-      '`findings[]` extracted from review replies when there are findings: `Blocking issues` → `blocking`, `Non-blocking issues` ' +
-      '/ `Warnings` → `non-blocking`, `Suggestions` → `suggestion`, each as `{ file, line?, severity, note }`. ' +
+    '5. Synthesize — cluster blockers; `attention_flag` unresolved forks; never auto-commit or auto-merge. ' +
       'Blocking review issues go back to the same implementer thread with a concrete fix contract, then ' +
       'repeat gates + review. Keep the plan current as slices land — flip each entry ' +
       'pending → in_progress → completed. Track task and worker status in your own working context ' +

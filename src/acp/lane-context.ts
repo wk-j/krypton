@@ -78,23 +78,19 @@ export function isCompactionDrop(prevUsed: number | null, nextUsed: number | nul
 /** Header line naming every Krypton tool the lane may need, so capped or
  *  deferred tool search can still target them by exact name (spec 130). */
 export function renderToolNameLine(gates: LaneToolGates): string {
-  const names = ['attention_flag', 'attention_resolve', 'mark_review_priority', 'artifact_new'];
-  if (gates.peers) names.push('peer_send', 'peer_list', 'review_outcome');
+  const names = ['attention_flag', 'attention_resolve', 'artifact_new'];
+  if (gates.peers) names.push('peer_send', 'peer_list');
   return `Krypton tools (if not visible, search by exact name; rules are in each description): ${names.join(', ')}.`;
 }
 
 /** Policy-side index: when to reach for each tool. The full contract stays in
  *  the MCP tool descriptions. The attention line keeps spec 134's
  *  positive-trigger-first wording. */
-export function renderToolIndex(gates: LaneToolGates): string {
+export function renderToolIndex(_gates: LaneToolGates): string {
   const lines = [
     "Krypton tools — each tool's description is its full contract; read it before the first call.",
     '- attention_flag: at the end of a turn where you hit a real fork — picked between viable approaches the user could decide differently on, guessed a consequential ambiguity in their intent, or did something costly or hard to undo — flag ONE decision, then keep working. Skip routine, reversible, machine-verifiable choices; never flag to cover yourself. attention_resolve if you settle it later.',
-    '- mark_review_priority: optional, at most once, at the end of a turn where you edited files.',
   ];
-  if (gates.peers) {
-    lines.push('- review_outcome: once, after synthesizing a #review round you convened.');
-  }
   lines.push(
     '- artifact_new: ONLY when the user asks for a visual or interactive view.',
     "Write these tools' free-text fields in natural Thai for a reader who does not read code; keep technical terms, IDs, paths, and quoted source verbatim.",

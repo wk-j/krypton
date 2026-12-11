@@ -50,7 +50,9 @@ describe('review thread prompts', () => {
       thread, '/repo/.krypton/review-threads/rt-1/snapshot.diff',
       '/repo/.krypton/reviews/review-1/review.md',
     );
-    expect(prompt).toContain('review_register');
+    expect(prompt).toContain('using your ordinary edit tool');
+    expect(prompt).toContain('The host finalizes the Guide');
+    expect(prompt).not.toContain('review_register');
     expect(prompt).toContain('rev-1');
     expect(prompt).toContain('snapshot.diff');
     expect(prompt).toContain('Do not edit source files');

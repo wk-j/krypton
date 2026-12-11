@@ -735,40 +735,9 @@ d. The loop stops once the grip, the mouse and the button fades settle
        events, so reruns never rescan the project. A refresh of the browser
        page then shows the new state.
 
-```
-PUSH (lane → harness), at end of an editing turn:
-1. The authoring lane calls the default-on MCP tool
-   mark_review_priority { ranges: [{ file, lineStart, lineEnd, level }] },
-   reporting only the non-default (high/routine) new-side ranges it just wrote.
-2. hook_server.rs validates (positive integer lines, level in high|routine,
-   <= 500 ranges), emits the acp-review-priority Tauri event, and awaits the
-   frontend reply (BUS_REPLY_TIMEOUT).
-3. AcpHarnessView.handleReviewPriority finds the lane by displayName and stores
-   the report in reviewPriorityReports keyed by laneId (latest call REPLACES the
-   prior report; an empty ranges array clears it). Replies { recorded: true }.
-   The report is dropped when the lane closes/#new's and on view dispose.
-
-PULL (window ← harness), on open and on every auto-refresh:
-4. openDiffView wires reviewPriority.resolve →
-   compositor.resolveDiffReviewPriority(repoRoot): walk listHarnessEntries(),
-   keep harnesses whose cwd resolves to repoRoot, call each one's
-   control('diff.review-priority') (returns its lanes' merged ranges), concat.
-   A pull (no ViewBus broadcast), exactly like resolveDiffReviewTargets.
-5. DiffContentView stores priorityRanges and, after diff2html draws the current
-   file, applyReviewPriority() splits each panel tbody into hunks (by .d2h-info
-   block-header rows), computes each hunk's priority = highest level of any range
-   overlapping its new-side lines, then:
-     - routine (not user-expanded) -> foldHunk(): hide the content rows, insert a
-       single "▸ N routine lines — Enter to expand" summary row in place (paired
-       blank spacer in the side-by-side old panel to keep rows aligned).
-     - high -> markHigh(): full-cell gutter tint + a ◆ high header badge; the
-       header row is recorded in highHunkAnchors for }/{ navigation.
-6. On a lane-idle auto-refresh (spec 155), doRefresh re-pulls the report in the
-   SAME round-trip as the new diff so folds/markers land in one render (no
-   full-then-folded flash); expandedHunks (session-remembered) keeps the human's
-   expanded folds open. A range that maps to no hunk is dropped -> normal
-   (under-collapse, never over-collapse; ADR-0009).
-```
+Review-priority reporting and its push/pull pipeline were retired by spec 420.
+Diffs retain ordinary file/hunk navigation and comments without agent-priority
+folds, markers, panels, or footer roll-ups.
 
 ### Generative UI reply (specs 308/309/310/312)
 
@@ -1171,8 +1140,8 @@ all day at existing round-trips; compose runs only when a note is asked for.
 
 ```
 CAPTURE
-1. A lane calls attention_flag / attention_resolve / review_outcome /
-   issue_progress / artifact_register, or the user runs #daily note.
+1. A lane calls attention_flag / attention_resolve / issue_progress /
+   artifact_register, or the user runs #daily note.
 2. The existing handler in AcpHarnessView replies on the bus FIRST (the 2.5 s
    timeout is unchanged), then calls recordJournal(laneLabel, kind, summary).
 3. recordJournal resolves the lane for backend/model and hands off to
@@ -1545,26 +1514,18 @@ Answers are on disk continuously; `s` only hands them to the lane. A review whos
 lane has died is still fully recorded.
 
 ```
-Composing (lane → disk → card)
-1. Lane calls review_new { title, subject? }
-   → hook_server allocates `.krypton/reviews/<today>-<slug>/` (create_dir on the
-     leaf, so a same-day title collision is caught by the filesystem itself and
-     retried as `-2`, `-3`…), writes the `.gitignore`, seeds review.md with a
-     frontmatter stamp, records a `pending` entry
-   → emits `acp-harness-review` { state: 'pending', dir, tail }
-   → frontend mirrors it; the tail opens write auto-approval for the WHOLE bundle
-     (reviewWritePathMatches), so `assets/` works too
-2. Lane writes review.md with its normal edit tool (iterating across turns is
-   expected). Each observed write → acp_refresh_review → the card's counts update
-   with no lane round-trip
-3. Lane calls review_register { id }
-   → validate_review_file (basename, bundle depth, symlink/hardlink, size cap)
-   → count_review_blocks (fence-aware line scan) → `registered_live`
-   → emits { state: 'registered' } → raiseReviewCard → a hintable REVIEW card
-   → when `[xenon].auto_push` contains `review`, the first registration also
-     starts `xenon_push` for that bundle's slug without delaying the card; the
-     existing secret scan and retry report apply. Refresh registration and later
-     `response.md` saves do not auto-publish (spec 269)
+Composing a Review thread Guide (spec 420)
+1. The user starts/retries a Review thread. The host issues a pending bundle
+   and grants writes only within that lane's issued directory.
+2. The Guide turn writes review.md with ordinary file tools.
+3. Before idle/queue draining, review_thread_finalize_guide verifies the current
+   thread/review identity and safely validates substantive Guide content.
+   Successful completion registers the card, marks the thread ready, and
+   auto-publishes only on first registration when configured.
+   Failure/cancel/unwritten seed/invalid file closes the pending grant and
+   marks the Guide failed without deleting authored content or the snapshot.
+   Observed writes cannot register pending Guides early.
+   Ordinary #review/#review pass summaries stay in turn text; no Board MCP tools.
 
 Reading and answering (card/picker → Board → disk)
 4. Human opens it: the card's hint label (`f` then label), or `Leader Shift+R` →
@@ -1626,9 +1587,10 @@ Later
    immutable diff and thread metadata under `.krypton/review-threads/<id>/`,
    and issues a normal Review Board bundle. The thread tab opens immediately
    while the parent lane reads the snapshot and writes the Guide.
-3. `review_register` makes the Guide ready. A failed turn cancels the pending
-   bundle's write grant while keeping the snapshot; Retry Guide issues a new
-   bundle for that thread. The fixed Diff view never receives live-refresh
+3. The host finalizes the Guide before releasing the lane to idle (spec 420).
+   Failed/cancelled turns, invalid content, or an untouched seed close the
+   pending grant while keeping the snapshot; Retry Guide issues a new bundle.
+   A stale review ID cannot complete the newer Guide. The fixed Diff view never receives live-refresh
    events. Line comments autosave to the private thread record, while Guide
    block comments continue to autosave to `response.md`.
 4. Submit flushes both drafts and checks the current diff against the original

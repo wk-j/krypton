@@ -214,27 +214,12 @@ describe('#review pass prompts', () => {
     const fix = reviewLoopFixPrompt({ round: 1, maxRounds: 3, summary });
     expect(fix).toContain('### A');
     expect(fix).not.toContain('### B');
-    expect(fix).toContain('do not call `review_outcome`');
+    expect(fix).not.toContain('review_outcome');
     expect(fix).not.toContain('last fix round');
     expect(reviewLoopFixPrompt({ round: 2, maxRounds: 3, summary })).toContain('last fix round');
   });
 
-  it('asks for one Board and no review_outcome in the summary when board is set', () => {
-    const prompt = reviewLoopSummaryPrompt({
-      reason: 'pass',
-      maxRounds: 3,
-      subjectLabel: '1 file changed, +1 / -0',
-      history: [round(1, [result('A', 'fail', ['a.ts'])]), round(2, [result('A', 'pass')])],
-      board: true,
-    });
-    expect(prompt).toContain('every reviewer passed in round 2 of 3');
-    expect(prompt).toContain('- Round 1: A FAIL 1');
-    expect(prompt).toContain('review_register { id }');
-    expect(prompt).toContain('NATURAL THAI');
-    expect(prompt).toContain('Do NOT call `review_outcome`');
-  });
-
-  it('closes the loop in turn text by default (spec 300)', () => {
+  it('closes the loop in turn text', () => {
     const prompt = reviewLoopSummaryPrompt({
       reason: 'pass',
       maxRounds: 3,
@@ -242,9 +227,10 @@ describe('#review pass prompts', () => {
       history: [round(1, [result('A', 'pass')])],
     });
     expect(prompt).toContain('Report the loop outcome in your turn text');
-    expect(prompt).toContain('#review pass board');
-    expect(prompt).not.toContain('review_register { id }');
-    expect(prompt).toContain('Do NOT call `review_outcome`');
+    expect(prompt).toContain('The harness recorded every round');
+    expect(prompt).not.toContain('review_new');
+    expect(prompt).not.toContain('review_register');
+    expect(prompt).not.toContain('review_outcome');
   });
 
   it('summarizes a round in one transcript line', () => {

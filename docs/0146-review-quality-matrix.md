@@ -1,6 +1,7 @@
 # Review Quality Matrix — Implementation Spec
 
 > Status: Implemented
+> Spec 420 removes the `review_outcome` MCP tool and self-report path. The matrix remains populated by harness-parsed `#review pass` rounds; tool contracts below are historical.
 > Date: 2026-06-06
 > Milestone: M-ACP — Harness Peering
 > Builds on `docs/0145-harness-design-review-panel.md` (agent-orchestrated `#review`).

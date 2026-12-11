@@ -173,7 +173,7 @@ function buildSections(): readonly HelpSection[] {
       },
       {
         term: '#review pass [N] [<lane> …] [-- <docpath | note>]',
-        desc: 'Review, fix the Blockers, re-review — until every reviewer passes or N rounds (default 3, max 8); one summary Board at the end',
+        desc: 'Review, fix the Blockers, re-review — until every reviewer passes or N rounds (default 3, max 8); summarize in turn text',
       },
       {
         term: '#review stop',

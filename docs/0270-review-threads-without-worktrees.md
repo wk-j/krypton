@@ -1,6 +1,7 @@
 # Review Threads Without Worktrees — Implementation Spec
 
 > Status: Implemented in code; native UI smoke pending
+> Spec 420 removes Review MCP tools. The host now validates and finalizes the issued Guide at turn end before idle; failed/cancelled/invalid/unwritten Guides close the grant and remain retryable. The older `review_register` flow below is historical.
 > Date: 2026-09-26
 > Milestone: M-ACP — Harness review
 > Builds on: specs 145, 155, 158, 211, 244, 269 · ADR-0008

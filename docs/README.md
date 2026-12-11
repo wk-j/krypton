@@ -62,6 +62,7 @@ Listed by spec number. Older specs remain in this directory.
 | 417 | [Harness Web Transcript Images](./0417-harness-web-transcript-images.md) |
 | 418 | [Remove the HTML Inspect Picker](./0418-remove-html-inspect-picker.md) |
 | 419 | [Harness Web Ticket UI (Dock + Picker + `#ticket`)](./0419-harness-web-tickets.md) |
+| 420 | [Remove Review MCP Tools](./0420-remove-review-mcp-tools.md) |
 
 ## ADRs (38)
 

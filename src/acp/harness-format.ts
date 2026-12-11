@@ -6,10 +6,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 
-import type {
-  AcpSessionInfo,
-  ReviewFinding,
-} from './types';
+import type { AcpSessionInfo } from './types';
 import type { LaneActivity } from './harness-view-types';
 import { truncate } from './text-truncate';
 
@@ -105,37 +102,6 @@ export function formatReviewRoundTime(epochMs: number): string {
   const sameDay = new Date().toDateString() === d.toDateString();
   if (sameDay) return time;
   return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${time}`;
-}
-
-/** Parse optional review_outcome findings from the acp-review-outcome event payload.
- * Untrusted IPC input — all-or-nothing: one malformed item rejects the whole array. */
-export function parseReviewFindings(raw: unknown): ReviewFinding[] | undefined {
-  if (!Array.isArray(raw) || raw.length === 0) return undefined;
-  const findings: ReviewFinding[] = [];
-  for (const item of raw) {
-    const finding = parseReviewFindingItem(item);
-    if (!finding) return undefined;
-    findings.push(finding);
-  }
-  return findings;
-}
-
-export function parseReviewFindingItem(item: unknown): ReviewFinding | null {
-  if (!item || typeof item !== 'object') return null;
-  const obj = item as Record<string, unknown>;
-  const file = typeof obj.file === 'string' ? obj.file.trim() : '';
-  if (!file) return null;
-  const note = typeof obj.note === 'string' ? obj.note.trim() : '';
-  if (!note) return null;
-  const severity = obj.severity;
-  if (severity !== 'blocking' && severity !== 'non-blocking' && severity !== 'suggestion') return null;
-  const finding: ReviewFinding = { file, severity, note };
-  if (obj.line !== undefined) {
-    const line = obj.line;
-    if (typeof line !== 'number' || !Number.isInteger(line) || line < 1) return null;
-    finding.line = line;
-  }
-  return finding;
 }
 
 export function formatSessionUpdatedAt(value: string | null | undefined): string | null {

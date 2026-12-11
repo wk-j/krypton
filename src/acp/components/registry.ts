@@ -77,7 +77,6 @@ import { def as remoteCommandDialog } from './remote-command-dialog';
 import { def as resourceRail } from './resource-rail';
 import { def as reviewLoopRows } from './review-loop-rows';
 import { def as reviewMatrixOverlay } from './review-matrix-overlay';
-import { def as reviewPriorityOverlay } from './review-priority-overlay';
 import { def as reviewThreadDialog } from './review-thread-dialog';
 import { def as sessionPicker } from './session-picker';
 import { def as sessionInfo } from './session-info';
@@ -183,7 +182,6 @@ export const HARNESS_COMPONENTS: readonly ComponentDef[] = [
   remotePicker,
   triageOverlay,
   reviewMatrixOverlay,
-  reviewPriorityOverlay,
   orchestratorConsole,
   memoryDrawer,
   handoffPicker,

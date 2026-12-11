@@ -41,11 +41,6 @@ interface TelemetryReviewQualityStore {
   historyFor(laneId: string): ReviewOutcome[];
 }
 
-interface TelemetryReviewPriorityStore {
-  highCount(): number;
-  highCountFor(laneId: string): number;
-}
-
 export interface HarnessTelemetryPublisherOptions {
   harnessId: string;
   projectDir: string | null;
@@ -54,7 +49,6 @@ export interface HarnessTelemetryPublisherOptions {
   lanes: () => readonly TelemetryHarnessLane[];
   triageStore: TelemetryTriageStore;
   reviewQualityStore: TelemetryReviewQualityStore;
-  reviewPriorityStore: TelemetryReviewPriorityStore;
   // spec 169 — current resource sample for a lane, or null when it has no live
   // client session yet. Maps lane.id → lane.client.sessionId → metricsBySession
   // inside AcpHarnessView (the publisher never sees the numeric-session dual key).
@@ -139,7 +133,6 @@ export class HarnessTelemetryPublisher {
         items: this.buildAttentionItems(openItems, lanes),
       },
       reviewTotal: this.options.reviewQualityStore.totalReviews(),
-      highPriorityTotal: this.options.reviewPriorityStore.highCount(),
       lanes,
       foreignPeers: peersFor(this.options.harnessId).map((peer) => ({
         displayName: peer.displayName,
@@ -186,7 +179,6 @@ export class HarnessTelemetryPublisher {
         inboxDepth: lane.inboxDepth,
         attnOpen: openItems.filter((item) => item.laneId === lane.laneId).length,
         reviews: this.options.reviewQualityStore.historyFor(lane.laneId).length,
-        highPriority: this.options.reviewPriorityStore.highCountFor(lane.laneId),
         cpuPercent: metrics ? metrics.cpuPercent : null,
         rssMb: metrics ? metrics.rssMb : null,
         procCount: metrics ? metrics.procCount : 0,
@@ -219,9 +211,6 @@ export class HarnessTelemetryPublisher {
       }
       if (prev.reviews !== lane.reviews) {
         this.appendEvent({ at: now, laneName: lane.displayName, kind: 'review', detail: `${prev.reviews}->${lane.reviews}` });
-      }
-      if (prev.highPriority !== lane.highPriority) {
-        this.appendEvent({ at: now, laneName: lane.displayName, kind: 'priority', detail: `${prev.highPriority}->${lane.highPriority}` });
       }
       for (const detail of loopEventDetails(prev.reviewLoop, lane.reviewLoop)) {
         this.appendEvent({ at: now, laneName: lane.displayName, kind: 'loop', detail });

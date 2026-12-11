@@ -47,7 +47,6 @@ const KNOWN_SECTIONS: readonly (readonly [id: string, title: string])[] = [
   ['peering', 'Peering — inter-lane messaging'],
   ['artifacts', 'Artifacts — browser HTML views'],
   ['attention', 'Attention — human judgement queue'],
-  ['review', 'Review — diff triage & quality matrix'],
   ['issues', 'Issues & tickets — progress tracking'],
   ['e2e', 'E2E — test adapter wiring'],
   ['other', 'Other'],
@@ -92,7 +91,7 @@ function Star(): JSX.Element {
   );
 }
 
-/** Inline summary of an array-of-object item shape: `file`* · `level` high routine · … */
+/** Inline summary of an array-of-object item's properties and constraints. */
 function itemShape(schema: ToolSchema): ReactNode[] {
   const item = schema.items;
   if (!item?.properties) return [];

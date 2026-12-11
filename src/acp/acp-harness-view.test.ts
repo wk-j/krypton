@@ -93,7 +93,9 @@ import type { ContentBlock, LaneEffort, ModelInfo, PermissionOption, StopReason,
 import type { ComputerApprovalRequest } from './computer-approval';
 import type {
   HarnessLane,
+  HarnessReviewRecord,
   HarnessTranscriptItem,
+  ReviewEventPayload,
   LanePeekCandidate,
   MessageResource,
   PermissionPayload,
@@ -338,8 +340,159 @@ function selfHost<T extends object>(target: T): T {
 /** A view double that keeps the real prototype, so the method under test can
  *  reach its own private helpers while every collaborator stays stubbed. */
 function viewDouble<T extends object>(stubs: T): T {
-  return Object.assign(Object.create(AcpHarnessView.prototype), { uiGenerations: new Map(), permissionCountListeners: new Set<() => void>() }, stubs) as T;
+  return Object.assign(Object.create(AcpHarnessView.prototype), {
+    uiGenerations: new Map(),
+    reviewGuideTurns: new Map(),
+    permissionCountListeners: new Set<() => void>(),
+  }, stubs) as T;
 }
+
+describe('host-owned Review Guide completion (spec 420)', () => {
+  type Guide = { threadId: string; reviewId: string; spawnEpoch: number; finishing: boolean };
+  type View = {
+    reviewGuideTurns: Map<string, Guide>;
+    reviews: Map<string, HarnessReviewRecord>;
+    finishTurn(lane: HarnessLane, stopReason: StopReason, reason?: string): void;
+    handleReviewEvent(event: ReviewEventPayload): void;
+    refreshReview(record: HarnessReviewRecord): Promise<void>;
+    runReviewCommand(lane: HarnessLane, args: string[]): Promise<void>;
+    completeTurn: Mock;
+    autoPushRegisteredReview: Mock;
+    raiseReviewCard: Mock;
+    flashChip: Mock;
+    reserveCommandTurn: Mock;
+    resolveReviewers: Mock;
+    appendNotice: Mock;
+  };
+  const invokeMock = vi.mocked(invoke);
+
+  beforeEach(() => invokeMock.mockReset().mockResolvedValue(null));
+  afterEach(() => invokeMock.mockReset().mockResolvedValue(null));
+
+  function setup() {
+    const lane = {
+      id: 'lane-guide', displayName: 'OMP-1', spawnEpoch: 3, status: 'busy',
+      error: null, cancelRequestedAt: null,
+    } as unknown as HarnessLane;
+    const guide: Guide = { threadId: 'thread-1', reviewId: 'review-1', spawnEpoch: 3, finishing: false };
+    const pending: HarnessReviewRecord = {
+      id: guide.reviewId, laneLabel: lane.displayName, slug: 'guide', title: 'Guide',
+      dir: '/repo/.krypton/reviews/guide', path: '/repo/.krypton/reviews/guide/review.md',
+      tail: '.krypton/reviews/guide/', state: 'pending', blocks: 0, steps: 0, findings: 0, decisions: 0,
+    };
+    const sequence: string[] = [];
+    const view = viewDouble({
+      projectDir: '/repo', harnessMemoryId: 'harness-1',
+      reviewGuideTurns: new Map([[lane.id, guide]]),
+      reviewThreadsByReviewId: new Map([[guide.reviewId, guide.threadId]]),
+      reviews: new Map([[guide.reviewId, pending]]),
+      publishReviewThreadStatus: vi.fn(),
+      updateReviewCard: vi.fn(),
+      raiseReviewCard: vi.fn(() => sequence.push('card')),
+      autoPushRegisteredReview: vi.fn(async () => sequence.push('push')),
+      completeTurn: vi.fn(() => { lane.status = 'idle'; sequence.push('idle'); }),
+      appendNotice: vi.fn(), flashChip: vi.fn(), reserveCommandTurn: vi.fn(), resolveReviewers: vi.fn(),
+    }) as unknown as View;
+    const event: ReviewEventPayload & { finalized: boolean } = {
+      ...pending, harnessId: 'harness-1', threadId: guide.threadId,
+      state: 'registered', registered: true, finalized: true, blocks: 2,
+    };
+    return { view, lane, guide, pending, sequence, event };
+  }
+
+  // Executor form: the project's ES2021 lib has no Promise.withResolvers.
+  it('keeps the lane busy until validation completes and registers its card before idle', async () => {
+    const h = setup();
+    let resolve!: (event: typeof h.event) => void;
+    invokeMock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    h.view.finishTurn(h.lane, 'end_turn');
+    expect(h.lane.status).toBe('busy');
+    expect(h.view.completeTurn).not.toHaveBeenCalled();
+    h.view.finishTurn(h.lane, 'end_turn');
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith('review_thread_finalize_guide', expect.objectContaining({
+      threadId: 'thread-1', reviewId: 'review-1', successful: true,
+    }));
+    resolve(h.event);
+    await vi.waitFor(() => expect(h.view.completeTurn).toHaveBeenCalledTimes(1));
+    expect(h.sequence).toEqual(['card', 'push', 'idle']);
+    expect(h.view.reviews.get(h.guide.reviewId)?.state).toBe('registered_live');
+    expect(h.view.reviewGuideTurns.has(h.lane.id)).toBe(false);
+    // The event stream and command result may deliver the same registration.
+    h.view.handleReviewEvent(h.event);
+    expect(h.view.autoPushRegisteredReview).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['cancelled', undefined, null, null],
+    ['end_turn', 'process exited', null, null],
+    ['end_turn', undefined, 'failed', null],
+    ['end_turn', undefined, null, 123],
+    ['max_tokens', undefined, null, null],
+  ] as const)('does not approve an unsuccessful Guide turn: %s / %s / %s / %s', async (stop, reason, error, cancelledAt) => {
+    const h = setup();
+    h.lane.error = error;
+    h.lane.cancelRequestedAt = cancelledAt;
+    invokeMock.mockResolvedValueOnce({ ...h.event, state: 'cancelled', registered: false });
+    h.view.finishTurn(h.lane, stop, reason);
+    await vi.waitFor(() => expect(h.view.completeTurn).toHaveBeenCalledTimes(1));
+    expect(invokeMock).toHaveBeenCalledWith('review_thread_finalize_guide', expect.objectContaining({
+      successful: false,
+    }));
+    expect(h.view.reviews.has(h.guide.reviewId)).toBe(false);
+    expect(h.view.autoPushRegisteredReview).not.toHaveBeenCalled();
+  });
+
+  it.each(['retry', 'restart'] as const)('ignores an obsolete completion after %s', async (change) => {
+    const h = setup();
+    let resolve!: (event: typeof h.event) => void;
+    invokeMock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    h.view.finishTurn(h.lane, 'end_turn');
+    if (change === 'retry') {
+      h.view.reviewGuideTurns.set(h.lane.id, { ...h.guide, reviewId: 'new-guide', finishing: false });
+    } else {
+      h.lane.spawnEpoch += 1;
+    }
+    resolve(h.event);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.view.completeTurn).not.toHaveBeenCalled();
+    expect(h.view.raiseReviewCard).not.toHaveBeenCalled();
+    expect(h.lane.status).toBe('busy');
+  });
+
+  it('waits for failed-finalization cleanup before releasing the turn', async () => {
+    const h = setup();
+    let cancel!: () => void;
+    invokeMock.mockRejectedValueOnce(new Error('invalid Guide'));
+    invokeMock.mockImplementationOnce(() => new Promise((done) => { cancel = () => done(null); }));
+    h.view.finishTurn(h.lane, 'end_turn');
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledWith('review_thread_cancel_guide', expect.objectContaining({
+      threadId: 'thread-1', reviewId: 'review-1',
+    })));
+    expect(h.view.completeTurn).not.toHaveBeenCalled();
+    cancel();
+    await vi.waitFor(() => expect(h.view.completeTurn).toHaveBeenCalledTimes(1));
+    expect(h.view.appendNotice).toHaveBeenCalledWith(h.lane, expect.objectContaining({ action: 'guide failed' }));
+    expect(h.view.autoPushRegisteredReview).not.toHaveBeenCalled();
+  });
+
+  it('does not register a pending Guide through observed-file refresh', async () => {
+    const h = setup();
+    await h.view.refreshReview(h.pending);
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(h.view.reviews.get(h.guide.reviewId)?.state).toBe('pending');
+  });
+
+  it('rejects legacy #review board before reserving or collecting a review subject', async () => {
+    const h = setup();
+    h.lane.status = 'idle';
+    await h.view.runReviewCommand(h.lane, ['board', 'Codex-1']);
+    expect(h.view.flashChip).toHaveBeenCalledWith('#review board is no longer supported; use #review');
+    expect(h.view.reserveCommandTurn).not.toHaveBeenCalled();
+    expect(h.view.resolveReviewers).not.toHaveBeenCalled();
+  });
+});
 
 /** Give a prototype-backed view double the ticket controller it delegates to. */
 function withTicketCtl<T extends object>(view: T): T {
@@ -1866,34 +2019,14 @@ describe('ACP harness auto-allow permission detection', () => {
     }))).toBe('attention_flag');
   });
 
-  // spec 146: review_outcome is default-on built-in bus tooling — auto-allow it.
-  it('accepts Codex-style underscored bus namespace for review_outcome', () => {
+  it.each([
+    'mark_review_priority', 'review_outcome', 'review_new', 'review_register', 'review_cancel',
+  ])('does not auto-allow retired %s tooling', (name) => {
     expect(harnessAutoAllowToolName(permissionFor({
-      title: 'mcp__krypton_harness_bus__review_outcome',
-      rawInput: {
-        toolName: 'mcp__krypton_harness_bus__review_outcome',
-        arguments: { blockers: 2, warnings: 1, reviewer_count: 2, subject_label: 'spec 146' },
-      },
-    }))).toBe('review_outcome');
-  });
-
-  it('accepts review_outcome with the hyphenated bus server as metadata, not as an argument', () => {
+      title: name, server: 'krypton-harness-bus',
+    } as Partial<ToolCall>))).toBeNull();
     expect(harnessAutoAllowToolName(permissionFor({
-      title: 'review_outcome', server: 'krypton-harness-bus',
-    } as Partial<ToolCall>))).toBe('review_outcome');
-    expect(harnessAutoAllowToolName(permissionFor({
-      title: 'review_outcome',
-      rawInput: { name: 'review_outcome', server: 'krypton-harness-bus' },
-    }))).toBeNull();
-  });
-
-  it('rejects review_outcome without a built-in bus marker', () => {
-    expect(harnessAutoAllowToolName(permissionFor({
-      title: 'review_outcome',
-      rawInput: {
-        name: 'review_outcome',
-        server: 'third-party-memory',
-      },
+      title: `mcp__krypton_harness_bus__${name}`,
     }))).toBeNull();
   });
 

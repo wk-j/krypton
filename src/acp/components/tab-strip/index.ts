@@ -1,12 +1,10 @@
 // Spec 302 §1.8 — `TabStrip`.
 //
-// Three call sites, the same strip:
+// Shared call sites, the same strip:
 //
 //   * review matrix  (acp-harness-view.ts:5327-5342) — `<div
 //     class="acp-review__lanes">` + `<span class="acp-review__lane is-active">`
 //     whose text is `${name} · ${count}`;
-//   * review priority (review-priority-overlay.ts:98-108) — the same loop,
-//     character for character, with the `acp-priority` prefix;
 //   * ticket picker  (harness-ticket-controller.ts:700-707,754-757) — `<div
 //     class="acp-ticket__tabs" role="tablist">` + `<button
 //     class="acp-ticket__tab acp-ticket__tab--active" type="button" role="tab"
@@ -15,7 +13,7 @@
 // Nothing here is derived from anything else: the BEM element name (`lane` vs
 // `tab`, which also names the container, `__lanes` / `__tabs`), the tag, the
 // active-class convention and the count shape are four independent props,
-// because that is how the three sites actually differ. Guessing `tab` from
+// because that is how the sites actually differ. Guessing `tab` from
 // `button` would hold for exactly as long as the next caller takes to break it.
 //
 // `block` is a prop, so the component owns no block and ships no sheet.

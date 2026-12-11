@@ -56,7 +56,7 @@ export function reviewThreadGuidePrompt(thread: ReviewThread, snapshotPath: stri
   return [
     'The user started a Review thread for your current work. The diff is frozen.',
     'Read the snapshot file below. Write a concise Review Board Guide at the issued',
-    'review.md path and call review_register with the existing review ID.',
+    'review.md path using your ordinary edit tool. The host finalizes the Guide when this turn completes.',
     'Use a short Thai summary and a walkthrough of the 3–5 most important changes.',
     'State any omitted files. Do not edit source files in this Guide turn.',
     `thread ID: ${thread.id}`,

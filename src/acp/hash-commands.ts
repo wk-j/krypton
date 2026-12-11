@@ -133,9 +133,9 @@ export const HASH_COMMANDS: readonly HashCommand[] = [
   { name: 'ui', args: '<request>', description: 'ask for an interactive UI card in this conversation' },
   {
     name: 'review',
-    args: '[pass [N] | stop] [board] [<lane>…] [-- <doc | note>]',
+    args: '[pass [N] | stop] [<lane>…] [-- <doc | note>]',
     description:
-      'run a multi-reviewer design/diff review; pass = fix and re-review until it passes; board = write a Review Board instead of reporting in the lane',
+      'run a multi-reviewer design/diff review; pass = fix and re-review until it passes',
   },
   { name: 'review-thread', args: '', description: 'review the current lane diff with a fixed snapshot and human verdict' },
   { name: 'orchestrator', args: '', description: 'designate this lane the orchestrator seat + open the console' },
@@ -386,8 +386,7 @@ export function commandMeta(): Record<string, CommandMeta> {
       category: 'agent',
       badges: ['workflow'],
       anatomy:
-        'pick reviewer lanes → peer_send review request → collect verdicts → synthesis in the lane ' +
-        '(`board` writes a Review Board instead) · ' +
+        'pick reviewer lanes → peer_send review request → collect verdicts → synthesis in the lane · ' +
         'pass: harness fan-out → VERDICT lines → fix turn → re-review → one summary',
       lanes: 'N lanes',
       prompt: reviewRequestPrompt({

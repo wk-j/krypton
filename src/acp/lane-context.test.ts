@@ -77,7 +77,7 @@ describe('tool advertising follows the tool gates', () => {
     const names = renderToolNameLine(gates);
     expect(names).toContain('attention_flag');
     expect(names.split(': ').pop()?.replace(/\.$/, '').split(', ')).toEqual([
-      'attention_flag', 'attention_resolve', 'mark_review_priority', 'artifact_new',
+      'attention_flag', 'attention_resolve', 'artifact_new',
     ]);
     expect(names).not.toContain('peer_send');
     expect(names).not.toContain('timeline_');
@@ -87,9 +87,12 @@ describe('tool advertising follows the tool gates', () => {
     expect(renderToolIndex(gates)).not.toContain('lesson_');
   });
 
-  it('advertises peer and review_outcome tools when peers exist', () => {
+  it('advertises peers without retired review reporting tools', () => {
     const gates = { peers: true };
-    expect(renderToolNameLine(gates)).toContain('peer_send, peer_list, review_outcome');
-    expect(renderToolIndex(gates)).toContain('review_outcome');
+    expect(renderToolNameLine(gates)).toContain('peer_send, peer_list');
+    for (const tool of ['mark_review_priority', 'review_outcome', 'review_new', 'review_register', 'review_cancel']) {
+      expect(renderToolNameLine(gates)).not.toContain(tool);
+      expect(renderToolIndex(gates)).not.toContain(tool);
+    }
   });
 });

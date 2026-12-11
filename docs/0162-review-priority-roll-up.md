@@ -1,6 +1,6 @@
 # Review Priority Roll-up — footer indicator + summon overlay — Implementation Spec
 
-> Status: Implemented
+> Status: Retired by [spec 420](./0420-remove-review-mcp-tools.md)
 > Date: 2026-06-15
 > Milestone: ACP harness — attention & review surfaces
 > Spec 350 (2026-11-01): the footer `N priority` indicator shows in detail density (`Leader ?`) only; `Leader /` is unchanged.

@@ -30,9 +30,9 @@ const TOOLS: ToolDescriptor[] = [
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'mark_review_priority',
-    category: 'review',
-    description: 'Tell the Diff Window where to spend reading attention.',
+    name: 'future_array_tool',
+    category: 'issues',
+    description: 'Synthetic array-of-object schema fixture.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -74,7 +74,7 @@ const TOOLS: ToolDescriptor[] = [
 describe('toolSections', () => {
   it('keeps the preferred order and appends unknown categories', () => {
     const sections = toolSections(TOOLS);
-    expect(sections.map((s) => s.id)).toEqual(['memory', 'peering', 'attention', 'review', 'e2e', 'brand-new']);
+    expect(sections.map((s) => s.id)).toEqual(['memory', 'peering', 'attention', 'issues', 'e2e', 'brand-new']);
     expect(sections[sections.length - 1].title).toBe('brand-new');
   });
 });
@@ -106,12 +106,12 @@ describe('ToolsPage', () => {
       'handoff_set',
       'peer_list',
       'attention_flag',
-      'mark_review_priority',
+      'future_array_tool',
       'e2e_adapter_check',
       'future_tool',
     ]);
     // The category is a text label, nothing more.
-    expect(cards[3].querySelector('.lb-tools__cat')?.textContent).toBe('review');
+    expect(cards[3].querySelector('.lb-tools__cat')?.textContent).toBe('issues');
     const titles = [...view.el.querySelectorAll('.lb-tools__section h2')].map((h) => h.textContent);
     expect(titles).toContain('Attention — human judgement queue');
     expect(titles).toContain('E2E — test adapter wiring');
@@ -124,9 +124,9 @@ describe('ToolsPage', () => {
     expect(cards[1].querySelector('.lb-tools__noparams')?.textContent).toBe('no parameters');
     expect(cards[5].querySelector('.lb-tools__noparams')?.textContent).toBe('no parameters');
     // Array-of-object item shape renders sub-params with enum chips; the array's own bounds sit on the type.
-    const review = cards[3];
-    expect(review.querySelector('td.lb-tools__type')?.textContent).toBe('object[] max 50');
-    const desc = review.querySelector('td.lb-tools__pdesc') as HTMLElement;
+    const resource = cards[3];
+    expect(resource.querySelector('td.lb-tools__type')?.textContent).toBe('object[] max 50');
+    const desc = resource.querySelector('td.lb-tools__pdesc') as HTMLElement;
     expect(desc.textContent).toBe('Each: file* · level* high routine');
     expect([...desc.querySelectorAll('.lb-chip')].map((c) => c.textContent)).toEqual(['high', 'routine']);
     // Scalar bounds and defaults.

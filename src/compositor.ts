@@ -167,8 +167,6 @@ import type {
   DiffReviewSendResult,
   DiffReviewTargets,
   ReviewBundle,
-  ReviewPriorityRange,
-  ReviewPrioritySnapshot,
   ReviewResponse,
   ReviewResponseSendResult,
 } from './acp/types';
@@ -3530,27 +3528,6 @@ export class Compositor {
   }
 
   /**
-   * spec 160: pull the merged diff review-priority snapshot for a repo. Walks
-   * every harness whose cwd resolves to this repo root and merges their lanes'
-   * reported ranges (the Diff Window takes the max level per hunk). A pull on
-   * demand, like `resolveDiffReviewTargets` — a freshly-opened or just-refreshed
-   * diff always sees current state, with no broadcast/replay problem.
-   */
-  private async resolveDiffReviewPriority(repoRoot: string): Promise<ReviewPrioritySnapshot> {
-    const ranges: ReviewPriorityRange[] = [];
-    for (const entry of listHarnessEntries()) {
-      if (!entry.cwd) continue;
-      const root = await this.resolveRepoRoot(entry.cwd);
-      if (root === null || root !== repoRoot) continue;
-      const res = (await entry.control?.('diff.review-priority', {})) as
-        | ReviewPrioritySnapshot
-        | undefined;
-      if (res?.ranges) ranges.push(...res.ranges);
-    }
-    return { ranges };
-  }
-
-  /**
    * spec 211: route a Review Board response to the lane that authored it. Same
    * broker pattern as `sendDiffReview` — `resolveDisplayName` finds the owning
    * live harness (globally-unique names), so the send lands on exactly one.
@@ -3924,11 +3901,6 @@ export class Compositor {
         resolveTargets: () => this.resolveDiffReviewTargets(initial.repoRoot),
         send: (batch) => this.sendDiffReview(batch),
       },
-      // spec 160: the authoring lane's self-reported reading-order hints, pulled
-      // on open and on each refresh (same broker pattern as `review` above).
-      reviewPriority: {
-        resolve: () => this.resolveDiffReviewPriority(initial.repoRoot),
-      },
     });
 
     const titleFor = (count: number): string => {
@@ -4001,9 +3973,6 @@ export class Compositor {
       review: {
         resolveTargets: () => this.resolveDiffReviewTargets(initial.repoRoot),
         send: (batch) => this.sendDiffReview(batch),
-      },
-      reviewPriority: {
-        resolve: () => this.resolveDiffReviewPriority(initial.repoRoot),
       },
     });
 

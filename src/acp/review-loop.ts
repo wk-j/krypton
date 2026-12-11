@@ -8,8 +8,6 @@
 
 import { fnv1a } from '../review-board/parse';
 import {
-  REVIEW_BOARD_LANGUAGE_RULE,
-  REVIEW_BOARD_SKIM_RULES,
   REVIEW_LENSES,
   diffSubjectLines,
   diffstatHeadline,
@@ -406,7 +404,7 @@ export function reviewLoopFixPrompt(input: ReviewLoopFixInput): string {
   );
   lines.push("3. Run this project's own type-check and tests for what you touched, and fix what fails.");
   lines.push(
-    '4. Do not commit, do not call `review_outcome`, do not write a Review Board, and do not `peer_send` ' +
+    '4. Do not commit, do not write a Review Board, and do not `peer_send` ' +
       'the reviewers — the harness re-reviews automatically when this turn ends.',
   );
   if (round === maxRounds - 1) {
@@ -423,12 +421,9 @@ export interface ReviewLoopSummaryInput {
   maxRounds: number;
   subjectLabel: string;
   history: ReviewRoundSummary[];
-  /** spec 300: `#review pass board …` — close the loop with a Review Board
-   *  instead of a turn-text summary. */
-  board?: boolean;
 }
 
-/** The authoring lane's one summary turn — a Review Board only when asked for. */
+/** The authoring lane's one turn-text summary. */
 export function reviewLoopSummaryPrompt(input: ReviewLoopSummaryInput): string {
   const { reason, maxRounds, subjectLabel: label, history } = input;
   const last = history[history.length - 1];
@@ -461,33 +456,14 @@ export function reviewLoopSummaryPrompt(input: ReviewLoopSummaryInput): string {
   }
   lines.push('');
   lines.push('Do this:');
-  if (input.board) {
-    lines.push(
-      '1. Compose ONE Review Board for the whole loop: call `review_new { title, subject }`, write the ' +
-        'document at the returned path with your edit tool, then call `review_register { id }`. ' +
-        REVIEW_BOARD_SKIM_RULES,
-    );
-    lines.push(`2. ${REVIEW_BOARD_LANGUAGE_RULE}`);
-    lines.push(
-      '3. Open `## สรุป` with the outcome and the stop reason. Add one ```review:finding per still-open ' +
-        'Blocker (severity `blocking`) or Warning (`non-blocking`), a ```review:walkthrough of the final change ' +
-        'when it spans several files, and a ```review:decision for each contradiction between reviewers.',
-    );
-  } else {
-    lines.push(
-      '1. Report the loop outcome in your turn text, at most 8 lines, in NATURAL THAI prose with technical ' +
-        'terms, paths, and identifiers left in English. Lead with the outcome and the stop reason, then each ' +
-        'still-open Blocker and Warning as one line `path:line — concern`, then any contradiction between ' +
-        'reviewers.',
-    );
-    lines.push(
-      '2. Do NOT call `review_new` or `review_register`. Run `#review pass board …` when you want the loop ' +
-        'to end in a Review Board.',
-    );
-  }
   lines.push(
-    `${input.board ? '4' : '3'}. Do NOT call \`review_outcome\` — the harness recorded every round. Do not fix ` +
-      'anything more, commit, or `peer_send` the reviewers.',
+    '1. Report the loop outcome in your turn text, at most 8 lines, in NATURAL THAI prose with technical ' +
+      'terms, paths, and identifiers left in English. Lead with the outcome and the stop reason, then each ' +
+      'still-open Blocker and Warning as one line `path:line — concern`, then any contradiction between ' +
+      'reviewers.',
+  );
+  lines.push(
+    '2. The harness recorded every round. Do not fix anything more, commit, or `peer_send` the reviewers.',
   );
   return lines.join('\n');
 }

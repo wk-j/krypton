@@ -19,13 +19,6 @@ const HARNESS_PEER_TOOL_NAMES = new Set(['peer_send', 'peer_list']);
 // calls must auto-allow like memory/peer — a permission prompt here also
 // breaks the non-blocking contract (the lane proceeds with `chosen`, never waits).
 const HARNESS_ATTENTION_TOOL_NAMES = new Set(['attention_flag', 'attention_resolve']);
-// spec 146: review_outcome is default-on built-in harness-bus tooling (the
-// authoring lane self-reports a #review summary), so it must auto-allow like
-// the others — a permission prompt mid-synthesis would derail the round.
-// spec 160: mark_review_priority is likewise default-on — the authoring lane
-// reports diff reading-order hints at end-of-turn; a permission prompt there
-// would interrupt the turn boundary for a purely-advisory signal.
-const HARNESS_REVIEW_TOOL_NAMES = new Set(['review_outcome', 'mark_review_priority']);
 // specs 178/238/239: progress and ticket tools are default-on built-in
 // harness-bus tooling. Backend validation confines every write to the active
 // ticket bundle: `ticket_progress`/`ticket_link` require (or first-claim) the
@@ -48,7 +41,6 @@ export const HARNESS_AUTO_ALLOW_TOOL_NAMES: ReadonlySet<string> = new Set([
   ...HARNESS_MEMORY_TOOL_NAMES,
   ...HARNESS_PEER_TOOL_NAMES,
   ...HARNESS_ATTENTION_TOOL_NAMES,
-  ...HARNESS_REVIEW_TOOL_NAMES,
   ...HARNESS_ISSUE_TOOL_NAMES,
   ...HARNESS_COMPUTER_TOOL_NAMES,
 ]);
@@ -63,7 +55,6 @@ export function harnessToolFamily(toolName: string): HarnessToolFamily | null {
   if (HARNESS_MEMORY_TOOL_NAMES.has(toolName)) return 'memory';
   if (HARNESS_PEER_TOOL_NAMES.has(toolName)) return 'peer';
   if (HARNESS_ATTENTION_TOOL_NAMES.has(toolName)) return 'attention';
-  if (HARNESS_REVIEW_TOOL_NAMES.has(toolName)) return 'review';
   return null;
 }
 

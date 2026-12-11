@@ -815,18 +815,45 @@ pub fn review_thread_cancel_guide(
     thread_id: String,
     review_id: String,
 ) -> Result<(), String> {
-    hook_server.cancel_review_for_thread(&harness_id, &lane_label, &review_id)?;
-    crate::review_threads::mark_guide(&cwd, &thread_id, false)?;
-    app_handle.emit_or_log(
-        "acp-harness-review",
-        serde_json::json!({
-            "harnessId": harness_id,
-            "laneLabel": lane_label,
-            "id": review_id,
-            "state": "cancelled",
-        }),
-    );
+    review_thread_finalize_guide(
+        app_handle,
+        hook_server,
+        cwd,
+        harness_id,
+        lane_label,
+        thread_id,
+        review_id,
+        false,
+    )?;
     Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn review_thread_finalize_guide(
+    app_handle: AppHandle,
+    hook_server: State<'_, Arc<HookServer>>,
+    cwd: String,
+    harness_id: String,
+    lane_label: String,
+    thread_id: String,
+    review_id: String,
+    successful: bool,
+) -> Result<serde_json::Value, String> {
+    let mut value = hook_server.finalize_review_thread_guide(
+        &cwd,
+        &harness_id,
+        &lane_label,
+        &thread_id,
+        &review_id,
+        successful,
+    )?;
+    value["harnessId"] = serde_json::json!(harness_id);
+    value["laneLabel"] = serde_json::json!(lane_label);
+    if value["finalized"] == true {
+        app_handle.emit_or_log("acp-harness-review", value.clone());
+    }
+    Ok(value)
 }
 
 #[tauri::command]
@@ -886,11 +913,6 @@ pub fn review_thread_mark_delivery(
     state: String,
 ) -> Result<(), String> {
     crate::review_threads::mark_delivery(&cwd, &thread_id, &verdict_id, &state)
-}
-
-#[tauri::command]
-pub fn review_thread_mark_guide(cwd: String, thread_id: String, ready: bool) -> Result<(), String> {
-    crate::review_threads::mark_guide(&cwd, &thread_id, ready)
 }
 
 /// spec 220: total uncommitted line volume for the window status bar's diff

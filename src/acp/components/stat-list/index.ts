@@ -1,8 +1,8 @@
 // Spec 302 §1.4 — `StatRow` / `StatList`.
 //
-// Seven hand-rolled label+value builders become one list: the lane stats line,
+// Shared label+value builders become one list: the lane stats line,
 // the `#usage` metric grid, the lane-peek rows, the triage overlay sections,
-// the review-priority rows and the ticket dock's meta rows. The list owns the
+// and the ticket dock's meta rows. The list owns the
 // row set and reconciles it, so a changed row never rebuilds its siblings.
 //
 // **Owns no block.** `block` is a prop, exactly as on `Chip`: every caller

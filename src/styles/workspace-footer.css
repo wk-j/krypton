@@ -381,27 +381,6 @@
   font-size: 0.96em;
 }
 
-/* spec 162: review-priority depth indicator — same muted, never-coloured,
-   never-pulsing treatment as the reviews chip. "N spots marked to read first —
-   inspect", not "act on me" (ADR-0009). */
-.krypton-workspace-footer__segment--priority {
-  flex: 0 0 auto;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 6px;
-  overflow: visible;
-  text-overflow: clip;
-  letter-spacing: 0.04em;
-  color: var(--krypton-ink-3, rgba(var(--krypton-fg-rgb, 176, 196, 216), 0.5));
-}
-
-.krypton-workspace-footer__priority-glyph {
-  color: var(--krypton-ink-4, rgba(var(--krypton-fg-rgb, 176, 196, 216), 0.42));
-  font-size: 0.96em;
-}
-
 /* spec 213: backend link indicator — whether the off-machine Xenon server is
    reachable with our credential. Hidden entirely when Xenon is off, so this
    only ever appears for a workspace that actually has a backend. Dim and

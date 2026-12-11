@@ -125,6 +125,17 @@ const FAIL = '### Blockers\n- src/a.ts:3 — off by one\nVERDICT: FAIL';
 const PASS = 'VERDICT: PASS';
 
 describe('HarnessReviewLoopController (spec 276)', () => {
+  it('rejects legacy board mode before starting any work', async () => {
+    const t = setup();
+    expect(await t.ctl.start(t.author, ['BOARD', 'Grok-1'])).toBe(false);
+    expect(t.flashes).toEqual(['#review pass: board mode is unsupported']);
+    expect(t.bodies).toEqual([]);
+    expect(t.turns).toEqual([]);
+    expect(t.outcomes).toEqual([]);
+    expect(t.authorFake.status).toBe('idle');
+    expect(t.ctl.isRunning(t.author.id)).toBe(false);
+  });
+
   it('fans out, passes in one round, and writes one summary', async () => {
     const t = setup();
     await t.ctl.start(t.author, []);

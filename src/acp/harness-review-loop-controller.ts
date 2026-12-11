@@ -4,8 +4,7 @@
 // the harness fans the request out itself over the spec-115 mention path with
 // harness-consumed replies, reads every reviewer's VERDICT line, and either
 // stops or hands the Blockers back to the lane as one fix turn. A loop that
-// completed at least one round ends with one summary turn — turn text by
-// default, or a Review Board when started as `#review pass board …` (spec 300).
+// completed at least one round ends with one turn-text summary.
 // Parsing, evaluation, and prompts live in `review-loop.ts`.
 // spec 277: `telemetry()` projects the loop onto the lane-monitor dashboard.
 
@@ -14,7 +13,6 @@ import type { HarnessLane } from './harness-view-types';
 import type { HarnessReviewLoopHost } from './harness-view-host';
 import type { HarnessConsumedReply, HarnessReplyState } from './inter-lane';
 import type { TelemetryReviewLoop } from './harness-telemetry-schema';
-import { takeBoardToken } from './review';
 import {
   blockerCount,
   evaluateRound,
@@ -45,8 +43,6 @@ interface ReviewLoop {
   maxRounds: number;
   /** Doc path or focus note, as typed after `--`. */
   tail: string;
-  /** spec 300: `#review pass board …` — end the loop with a Review Board. */
-  board: boolean;
   phase: ReviewLoopPhase;
   round: number;
   packetId: string | null;
@@ -129,11 +125,14 @@ export class HarnessReviewLoopController {
     return this.loops.get(laneId)?.done ?? null;
   }
 
-  /** `#review pass [board] [N] [<lane> …] [-- <docpath | note>]` — `rest` is after `pass`.
+  /** `#review pass [N] [<lane> …] [-- <docpath | note>]` — `rest` is after `pass`.
    *  Resolves true once a loop started (round 1 is under way), false on a refusal. */
   async start(lane: HarnessLane, rest: string[]): Promise<boolean> {
-    const { board, rest: passArgs } = takeBoardToken(rest);
-    const args = parseReviewPassArgs(passArgs);
+    if (rest[0]?.trim().toLowerCase() === 'board') {
+      this.host.flashChip('#review pass: board mode is unsupported');
+      return false;
+    }
+    const args = parseReviewPassArgs(rest);
     if ('error' in args) {
       this.host.flashChip(args.error);
       return false;
@@ -174,7 +173,6 @@ export class HarnessReviewLoopController {
       reviewers: reviewers.map((r) => ({ laneId: r.id, displayName: r.displayName })),
       maxRounds: args.maxRounds,
       tail: args.tail,
-      board,
       phase: 'collecting',
       round: 0,
       packetId: null,
@@ -488,7 +486,6 @@ export class HarnessReviewLoopController {
       maxRounds: loop.maxRounds,
       subjectLabel: loop.subjectLabel,
       history: loop.history,
-      board: loop.board,
     });
     await this.runTurn(loop, prompt, 'review pass summary');
     if (this.isCurrent(loop)) this.drop(loop);

@@ -277,8 +277,8 @@ export function saltyRequestPrompt(input: SaltyRequestPromptInput): string {
   lines.push(
     '5. Synthesize — all work already lands in the ONE shared worktree as a single unstaged ' +
       'change-set (there are no per-executor worktrees to merge). Summarize what was done and ' +
-      'your reasoning with file:line citations and the combined diffstat; call `review_outcome` ' +
-      'once per review round; `attention_flag` unresolved forks; never auto-commit or auto-merge. ' +
+      'your reasoning with file:line citations and the combined diffstat; ' +
+      '`attention_flag` unresolved forks; never auto-commit or auto-merge. ' +
       'Keep the plan current as slices land (pending → in_progress → completed) and prepare for ' +
       'follow-up questions — the human reviews your work and code. Track task/executor status in ' +
       'your own working context across turns (not in handoff_set — the handoff document is ' +

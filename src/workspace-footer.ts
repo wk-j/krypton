@@ -11,7 +11,7 @@ import { centerSegments, leftSegments } from './workspace-footer-segments';
 import { FooterGit } from './workspace-footer-git';
 import { FooterAttention } from './workspace-footer-attention';
 import { FooterRails } from './workspace-footer-rails';
-import { FooterPriority, FooterReviews } from './workspace-footer-review-gauges';
+import { FooterReviews } from './workspace-footer-review-gauges';
 import { FooterLink } from './workspace-footer-link';
 import { FooterProgramStatus } from './workspace-footer-program-status';
 import { FooterMusic, type MusicFooterSegment } from './workspace-footer-music';
@@ -41,7 +41,6 @@ export class WorkspaceFooter {
   private readonly rails = new FooterRails();
   private readonly programStatus = new FooterProgramStatus();
   private readonly reviews = new FooterReviews();
-  private readonly priority = new FooterPriority();
   private readonly link = new FooterLink();
   private readonly music = new FooterMusic();
   private readonly git: FooterGit;
@@ -96,7 +95,6 @@ export class WorkspaceFooter {
       this.rails.el,
       this.link.el,
       this.reviews.el,
-      this.priority.el,
       this.music.el,
     );
     this.root.append(this.leftEl, this.centerEl, this.rightEl);
@@ -172,13 +170,6 @@ export class WorkspaceFooter {
       const { sourceId, totalReviews } = s.value;
       this.reviews.set(sourceId, totalReviews);
       this.reviews.render(this.detail);
-    });
-
-    // spec 162: global (not focus-gated) review-priority depth indicator.
-    this.bus.onSignal({ kind: 'review:priority' }, (s) => {
-      const { sourceId, highCount } = s.value;
-      this.priority.set(sourceId, highCount);
-      this.priority.render(this.detail);
     });
 
     // spec 213: global (not focus-gated) backend link state.
@@ -310,7 +301,6 @@ export class WorkspaceFooter {
     this.centerEl.replaceChildren(...centerSegments(summary, this.git.text, this.busState, status, detail));
 
     this.link.render(detail);
-    this.priority.render(detail);
     this.reviews.render(detail);
     this.attention.render();
     this.rails.render(detail);

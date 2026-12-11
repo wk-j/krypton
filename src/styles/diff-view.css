@@ -2,11 +2,9 @@
 /* Krypton Console parts (DESIGN.md 2.0.0, spec 366). The nav bar is a plate
    strip of readouts; the diff2html table is content, flat on the window's
    screen — one row per code line, so no row carries a shadow, a text-shadow
-   or a gradient. The priority panel is a plate column holding its list in a
-   well; the file list, comments and help are floating plates with wells; the
-   composer is a plate with an input well. Lane priority is a model finding:
-   ink and amber only (ADR-0004), and it never hides or reorders a hunk
-   (ADR-0009). Selection is a full-row `--mat-select` tint, never an edge
+   or a gradient. The file list, comments and help are floating plates with
+   wells; the composer is a plate with an input well.
+   Selection is a full-row `--mat-select` tint, never an edge
    rail (ADR-0027). Additions, deletions and renames take the theme's lamp
    colours; nothing else is coloured. */
 
@@ -47,8 +45,7 @@
 /* Readouts: small wells holding tabular figures. */
 .krypton-diff__file-index,
 .krypton-diff__stats,
-.krypton-diff__focus,
-.krypton-diff__priority-summary {
+.krypton-diff__focus {
   padding: 1px 7px;
   border-radius: var(--krypton-border-radius, 8px);
   background: var(--mat-well);
@@ -114,8 +111,7 @@
   text-transform: none;
 }
 
-/* Row wrapper: the diff (grows) beside the priority panel (docks right). The
-   diff reflows on its own when the panel hides — no width math, no re-render. */
+/* Flex boundary keeps the reading canvas scrollable inside the window. */
 .krypton-diff__content-row {
   flex: 1;
   display: flex;
@@ -270,8 +266,7 @@ html[data-theme-scheme='light'] .krypton-diff .d2h-dark-color-scheme {
 
 .krypton-diff__filelist-header,
 .krypton-diff__comments-header,
-.krypton-diff__help-header,
-.krypton-diff__priority-head {
+.krypton-diff__help-header {
   flex-shrink: 0;
   padding: 8px 12px 6px;
   font-size: var(--krypton-chrome-font-size, 11px);
@@ -284,8 +279,7 @@ html[data-theme-scheme='light'] .krypton-diff .d2h-dark-color-scheme {
 
 /* The list wells. They scroll inside their recess. */
 .krypton-diff__filelist-items,
-.krypton-diff__comments-items,
-.krypton-diff__priority-items {
+.krypton-diff__comments-items {
   min-height: 0;
   overflow-y: auto;
   margin: 0 8px 6px;
@@ -296,29 +290,25 @@ html[data-theme-scheme='light'] .krypton-diff .d2h-dark-color-scheme {
 
 /* Rows: flat slices of the well, split by grooves. */
 .krypton-diff__filelist-item,
-.krypton-diff__comments-item,
-.krypton-diff__priority-item {
+.krypton-diff__comments-item {
   border-bottom: 1px solid var(--mat-groove-lo);
   cursor: pointer;
 }
 
 .krypton-diff__filelist-item:last-child,
-.krypton-diff__comments-item:last-child,
-.krypton-diff__priority-item:last-child {
+.krypton-diff__comments-item:last-child {
   border-bottom: 0;
 }
 
 /* Selection: the full-row tint inside the well (never a left accent rail). */
 .krypton-diff__filelist-item--selected,
-.krypton-diff__comments-item--selected,
-.krypton-diff__priority-item--selected {
+.krypton-diff__comments-item--selected {
   background: var(--mat-select);
 }
 
 /* The printed key-hint foot of each plate, under a groove. */
 .krypton-diff__comments-footer,
-.krypton-diff__help-footer,
-.krypton-diff__priority-footer {
+.krypton-diff__help-footer {
   flex-shrink: 0;
   padding: 6px 12px 5px;
   font-size: var(--krypton-chrome-font-size, 11px);
@@ -389,14 +379,6 @@ html[data-theme-scheme='light'] .krypton-diff .d2h-dark-color-scheme {
   margin-left: 12px;
 }
 
-/* spec 160: static `N high · N routine` depth count — a readout (above), ink
-   only (ADR-0004); depth, never motion. */
-.krypton-diff__priority-summary {
-  font-size: var(--krypton-chrome-font-size, 11px);
-  letter-spacing: 0.5px;
-  color: var(--diff-ink);
-}
-
 /* spec 158 ext (B): focus-hunk readout in the nav bar — `hunk L120–145` for the
    hunk `c` would anchor to. A readout (above). */
 .krypton-diff__focus {
@@ -425,9 +407,7 @@ html[data-theme-scheme='light'] .krypton-diff .d2h-dark-color-scheme {
 
 /* Chips: an embossed legend on a key face (DESIGN.md "Chips"). One per hunk
    header, never per line. */
-.krypton-diff__here,
-.krypton-diff__high-badge,
-.krypton-diff__priority-badge {
+.krypton-diff__here {
   display: inline-block;
   padding: 0 7px;
   font-size: var(--krypton-chrome-font-size, 11px);
@@ -441,146 +421,9 @@ html[data-theme-scheme='light'] .krypton-diff .d2h-dark-color-scheme {
   vertical-align: middle;
 }
 
-.krypton-diff__here,
-.krypton-diff__high-badge {
+.krypton-diff__here {
   margin-left: 8px;
   color: var(--mat-silk);
-}
-
-/* spec 160: a routine hunk collapsed in place — one muted, clickable summary
-   row at the hunk's natural file-order position. Always one keystroke from full
-   (Enter / click). Flat, no left accent rail. */
-.krypton-diff__fold > .krypton-diff__fold-cell {
-  padding: 2px 12px;
-  font-size: var(--krypton-chrome-font-size, 11px);
-  font-family: var(--krypton-chrome-font, monospace);
-  letter-spacing: 0.5px;
-  color: var(--diff-ink-dim);
-  background: rgba(var(--krypton-fg-rgb), 0.04);
-  cursor: pointer;
-  user-select: none;
-  white-space: nowrap;
-}
-.krypton-diff__fold > .krypton-diff__fold-cell:hover {
-  color: var(--diff-ink);
-  background: rgba(var(--krypton-fg-rgb), 0.08);
-}
-
-/* spec 160: high-priority hunk — a full-cell amber gutter tint on its rows
-   (ADR-0004: amber, not a pass/fail colour) plus the chip on the block
-   header. Never a left accent rail. */
-.krypton-diff__content .krypton-diff__hl-high .d2h-code-side-linenumber,
-.krypton-diff__content .krypton-diff__hl-high .d2h-code-linenumber {
-  /* Mixed into diff2html's gutter fill, not laid over it: the sticky gutter
-     stays opaque so horizontally scrolled code never shows through. */
-  background-color: color-mix(in srgb, var(--mat-silk) 14%, var(--d2h-dark-bg-color));
-}
-
-/* spec 160 ext: the docked priority panel (variant B, live preview). A plate
-   column in the content row right of the diff; `[hidden]` collapses it so the
-   diff reflows to full width. Its ranked list is a well; ranking never hides
-   or reorders a hunk in the diff (ADR-0009). */
-.krypton-diff__priority {
-  flex-shrink: 0;
-  width: 300px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--mat-brush), var(--mat-plate);
-  border-left: 1px solid var(--mat-key-edge);
-  box-shadow: inset 1px 0 0 var(--mat-bevel-hi);
-}
-.krypton-diff__priority[hidden] {
-  display: none;
-}
-.krypton-diff__priority-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  padding-top: 10px;
-}
-.krypton-diff__priority-counts {
-  color: var(--diff-ink-dim);
-  font-weight: 400;
-  letter-spacing: 0.06em;
-  text-transform: none;
-  font-variant-numeric: tabular-nums;
-}
-.krypton-diff__priority-items {
-  flex: 1;
-}
-/* Group labels inside the well: ink small caps (engraving stays on plates). */
-.krypton-diff__priority-group {
-  padding: 7px 12px 3px;
-  font-size: 10px;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: var(--diff-ink-faint);
-}
-.krypton-diff__priority-item {
-  padding: 5px 12px;
-}
-.krypton-diff__priority-item-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.krypton-diff__priority-badge {
-  flex-shrink: 0;
-  min-width: 62px;
-  white-space: nowrap;
-  text-align: center;
-  font-size: 10px;
-}
-.krypton-diff__priority-badge--high {
-  color: var(--mat-silk);
-}
-.krypton-diff__priority-badge--routine {
-  color: var(--diff-ink-dim);
-}
-.krypton-diff__priority-lines {
-  margin-left: auto;
-  flex-shrink: 0;
-  font-size: var(--krypton-chrome-font-size, 11px);
-  color: var(--diff-ink-faint);
-  font-variant-numeric: tabular-nums;
-}
-.krypton-diff__priority-path {
-  display: block;
-  margin-top: 2px;
-  font-size: var(--krypton-chrome-font-size, 11px);
-  color: var(--diff-ink-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl;     /* keep the meaningful file tail visible when truncated */
-  text-align: left;
-}
-.krypton-diff__priority-item--selected .krypton-diff__priority-path {
-  color: var(--krypton-fg);
-}
-.krypton-diff__priority-reason {
-  display: block;
-  margin-top: 3px;
-  font-size: var(--krypton-chrome-font-size, 11px);
-  line-height: 1.35;
-  color: var(--diff-ink-dim);
-}
-.krypton-diff__priority-item--selected .krypton-diff__priority-reason {
-  color: var(--diff-ink);
-}
-
-/* spec 160 ext: the hunk currently previewed by the panel — the full-row
-   selection tint, so it reads at a glance over the high gutter tint. */
-.krypton-diff__preview-row,
-.krypton-diff__preview-row > td {
-  background: var(--mat-select);
-}
-/* A folded routine hunk's summary cell carries its own bg at higher specificity
-   (`.krypton-diff__fold > .krypton-diff__fold-cell`, 0,2,0), so the preview tint
-   on a folded row needs an equally-specific selector to land (0,3,0). */
-.krypton-diff__preview-row.krypton-diff__fold > .krypton-diff__fold-cell {
-  background: var(--mat-select);
 }
 
 /* Inline composer — a plate drawer along the bottom over a solid underlay:

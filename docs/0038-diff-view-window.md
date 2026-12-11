@@ -5,10 +5,11 @@
 > Milestone: M8 — Polish
 
 > **Implementation notes (post-spec):**
+> - Spec 420 removes agent-reported review priority, routine folding, priority navigation/panels, and their footer roll-up. Ordinary hunk/file navigation and comments remain.
 > - The shipped renderer is **`diff2html`** (+ highlight.js), not `@pierre/diffs` as designed below — the design's `FileDiff`/`processPatch` details are historical.
 > - Spec 155 (`docs/0155-live-working-diff.md`) made the window **live**: it re-collects the working diff at lane quiet points (ADR-0008), supports manual refresh (`r`), includes untracked files via the `collect_working_diff` Tauri command, and preserves file + scroll position across refreshes.
 > - Spec 243 (`docs/0243-diff-view-smooth-scrolling.md`) gives main-canvas vertical keyboard navigation one coalesced smooth-scroll path. Wheel/trackpad, horizontal movement, overlays, and state restoration remain immediate.
-> - The diff2html dark-scheme wrapper is **transparent** so the compositor window backdrop (and desktop) show through, matching terminals and the harness. `[visual] opacity` / `chrome.backdrop` therefore reach the code surface. Sticky line-number gutters keep diff2html's opaque fill so horizontally scrolled code does not bleed under the numbers. Light scheme (`html[data-theme-scheme=light]`) keeps the GitHub-dark slab because the renderer is still `d2h-dark-color-scheme` (light syntax on frost would vanish). Overlays (file list, comments, help, composer, priority panel) stay elevated/opaque. No `backdrop-filter`.
+> - The diff2html dark-scheme wrapper is **transparent** so the compositor window backdrop (and desktop) show through, matching terminals and the harness. `[visual] opacity` / `chrome.backdrop` therefore reach the code surface. Sticky line-number gutters keep diff2html's opaque fill so horizontally scrolled code does not bleed under the numbers. Light scheme (`html[data-theme-scheme=light]`) keeps the GitHub-dark slab because the renderer is still `d2h-dark-color-scheme` (light syntax on frost would vanish). Overlays (file list, comments, help, composer) stay elevated/opaque. No `backdrop-filter`.
 > - **Large-file guard:** a file with more than 3,000 changed lines (`LARGE_DIFF_LINES`) renders a placeholder instead of the diff; `Enter` renders it (remembered per file for the session). Measured in Chromium on a 10,000-line file: open dropped from ~2.0 s to ~25 ms, and the explicit render from ~2.1 s to ~1.0 s because files over 1,500 changed lines (`HIGHLIGHT_MAX_LINES`) skip highlight.js. The remaining cost is table layout of every row; true row virtualization would be needed to remove it.
 
 ## Problem
@@ -187,8 +188,6 @@ openDiffView(options?: { staged?: boolean; path?: string }): Promise<void>
 | `r` | Diff view focused | Refresh working diff now (spec 155) |
 | `c` | Diff view focused | Comment on the selection / current hunk (spec 158) |
 | `Shift+C` | Diff view focused | Open the review-comments overlay (spec 158) |
-| `}` / `{` | Diff view focused | Jump to next / previous `high` hunk (spec 160) |
-| `Enter` | Diff view focused | Expand the folded `routine` hunk nearest the top (spec 160) |
 | `q` | Diff view focused | Close diff view window |
 | `j` / `k`, `↓` / `↑` | File-list overlay open | Move selection |
 | `g` / `G` | File-list overlay open | Select first / last file |
@@ -199,19 +198,20 @@ openDiffView(options?: { staged?: boolean; path?: string }): Promise<void>
 | `?` / `q` / `Esc` | Help overlay open | Close the keybindings help overlay |
 
 Since spec 243, the main reading canvas animates vertical keyboard movement for
-`j`/`k`, `f`/`b`, `g`/`G`, `n`/`N`, `}`/`{`, and line reveals. Repeated keys
+`j`/`k`, `f`/`b`, `g`/`G`, `n`/`N`, and line reveals. Repeated keys
 extend one mutable target rather than restarting native browser easing. Reversing
 direction starts from the visible position. Wheel/trackpad input, horizontal
-`h`/`l`, priority live previews, overlay lists, and refresh/file-state restoration
+`h`/`l`, overlay lists, and refresh/file-state restoration
 remain immediate. `prefers-reduced-motion: reduce` makes every routed jump instant.
 
 ### Review comments (spec 158)
 
 The diff view can attach review comments to a hunk or selection and send them to a working ACP lane as a system turn — closing the "review → tell the agent what to fix" loop without leaving the diff. Comments batch (multiple before submit, GitHub-style), carry a precise `file:line` + quoted code anchor read from the diff2html DOM (both side-by-side and line-by-line renderers), and route to the target lane through the `HarnessDirectory` (no ViewBus broadcast). Delivery reuses the spec-149 drain-on-idle pattern via a sibling `DiffReviewQueue`. Sent comments are marked and kept (never silently dropped). See `docs/0158-diff-review-comments.md`.
 
-### Review priority (spec 160)
+### Review priority — retired (spec 420)
 
-The authoring lane self-reports a per-change reading-order hint via the default-on `mark_review_priority { ranges }` MCP tool (new-side line anchors; `high` / `routine` — `normal` is the unreported default). The diff view pre-triages: `routine` hunks **collapse in place** to a one-line `▸ N routine lines — Enter to expand` summary (click or `Enter` on the nearest fold expands; expanded state is remembered for the session), and `high` hunks get a full-cell gutter tint + a `◆ high` header badge plus a dedicated `}`/`{` jump (plain `n`/`N` still walk all hunks). The diff **always stays in file order — nothing is hidden or reordered**; a range that maps to no hunk reverts to `normal`. The nav bar shows a static `N high · N routine` depth count. The report is pulled on demand from the owning harness(es) on open and on each auto-refresh (compositor broker → `diff.review-priority` control op), merged across lanes. Silence (a lane that never calls the tool) yields today's full diff. Advisory only — the human keeps the lock (ADR-0009). See `docs/0160-diff-review-priority.md`.
+Agent-reported priority folds, markers, and panels are removed. Hunks render in
+file order under the existing large-file guard; `n`/`N` still navigate hunks.
 
 ### File-list quick-switcher
 

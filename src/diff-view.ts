@@ -13,8 +13,6 @@ import type {
   DiffReviewComment,
   DiffReviewSendResult,
   DiffReviewTargets,
-  ReviewPriorityRange,
-  ReviewPrioritySnapshot,
 } from './acp/types';
 import { keyCap, keyHint, keyHintNodes, type KeyHint } from './ui/kbd';
 
@@ -42,13 +40,6 @@ export interface DiffReviewChannel {
   send: (batch: DiffReviewBatch) => Promise<DiffReviewSendResult>;
 }
 
-/** Channel for pulling the authoring lane's diff review-priority report (spec
- *  160). Resolved on demand (a pull, no broadcast) — same broker pattern as the
- *  review channel; the diff view stays decoupled from the harness. */
-export interface ReviewPriorityChannel {
-  resolve: () => Promise<ReviewPrioritySnapshot>;
-}
-
 export interface DiffViewOptions {
   skipped?: SkippedFile[];
   /** Re-collects the working diff (spec 155). When absent the view is a
@@ -60,12 +51,9 @@ export interface DiffViewOptions {
   draftOnly?: boolean;
   onDraftChange?: (comments: DiffReviewComment[]) => void;
   initialComments?: DiffReviewComment[];
-  /** Lane-reported reading-order hints (spec 160). Absent when no harness backs
-   *  the repo; when present the view pre-triages the diff (fold/mark). */
-  reviewPriority?: ReviewPriorityChannel;
 }
 
-/** A hunk's rows partitioned out of a panel tbody (spec 160 folding). */
+/** A hunk's rows partitioned out of a panel tbody for focus and navigation. */
 interface RenderedHunk {
   /** the @@-block-header `<tr>`, or null for a leading headerless run. */
   header: Element | null;
@@ -86,29 +74,6 @@ interface FocusEntry {
   chipCell: Element | null;
   /** new-side line span for the nav readout, null for a pure-deletion hunk. */
   range: { lineStart: number; lineEnd: number } | null;
-}
-
-/** Per-hunk review priority — the highest level of any reported range
- *  overlapping the hunk's new-side lines (spec 160). */
-export type HunkPriority = 'high' | 'normal' | 'routine';
-
-/** The priority a hunk spanning new-side lines [lo, hi] takes: the highest level
- *  (`high` > `routine`) of any reported range overlapping it; `normal` if none
- *  overlap. Pure — the folding/marking authority of spec 160 lives here so the
- *  "high wins / no-overlap → normal / drift → normal" rule (ADR-0009) is
- *  testable without the diff2html DOM. */
-export function priorityForLineRange(
-  lo: number,
-  hi: number,
-  ranges: ReviewPriorityRange[],
-): HunkPriority {
-  let result: HunkPriority = 'normal';
-  for (const r of ranges) {
-    if (r.lineEnd < lo || r.lineStart > hi) continue; // no overlap
-    if (r.level === 'high') return 'high'; // high wins outright
-    result = 'routine';
-  }
-  return result;
 }
 
 const DIFF_SCROLL_LERP = 0.24;
@@ -228,34 +193,6 @@ export class DiffContentView implements ContentView {
   private reviewNotice: string | readonly KeyHint[] = '';
   private sending = false;
 
-  // Review priority (spec 160) — lane-reported reading-order hints. The window
-  // FOLDS routine hunks (expandable) and MARKS + navigates to high ones; it
-  // never hides or reorders. Empty ranges = today's full diff (safe degrade).
-  private reviewPriority: ReviewPriorityChannel | null;
-  private priorityRanges: ReviewPriorityRange[] = [];
-  /** Routine folds the human expanded, keyed `${fileKey}#${hunkIndex}`. Remembered
-   *  for the session so a refresh / re-render keeps them open. */
-  private expandedHunks = new Set<string>();
-  /** High-priority hunk header rows in the current file's new panel, in file
-   *  order — the targets of `{`/`}` priority navigation. */
-  private highHunkAnchors: Element[] = [];
-  /** Priority panel (spec 160 ext) — a cross-file dock that live-PREVIEWS every
-   *  reported range (`high` first, then `routine`) as you walk it with `j`/`k`,
-   *  no `Enter` needed. Docks right of the diff (`hidden` when closed, so the
-   *  diff reflows to full width). `}`/`{` still do in-file high-hunk nav. */
-  private priorityListEl: HTMLElement | null = null;
-  private priorityOpen = false;
-  private prioritySelectedIndex = 0;
-  /** Reported ranges resolved to a diff file index (drift-dropped), sorted
-   *  high→routine then file order — the panel rows + preview targets. */
-  private priorityItems: { range: ReviewPriorityRange; fileIndex: number }[] = [];
-  /** Where the diff sat when the panel opened, so `Esc` can restore it (a
-   *  cancelled browse); `Enter`/`q`/`p` keep the previewed position instead. */
-  private priorityReturnFile = 0;
-  private priorityReturnScroll = 0;
-  /** Coalesces cross-file re-renders while `j`/`k` is held — same-file moves
-   *  scroll immediately, file switches wait out a brief pause. */
-  private priorityPreviewTimer: number | null = null;
   /** Focus-hunk indicator (spec 158 ext) — the hunk at the top of the viewport is
    *  the one `c` anchors to / `n`·`N` step from, so it gets a header marker (A) +
    *  a `hunk L<a>–<b>` nav readout (B), tracked on scroll (rAF-throttled). */
@@ -280,7 +217,6 @@ export class DiffContentView implements ContentView {
     this.draftOnly = options?.draftOnly ?? false;
     this.onDraftChange = options?.onDraftChange ?? null;
     this.comments = (options?.initialComments ?? []).map((c) => ({ ...c, sent: false }));
-    this.reviewPriority = options?.reviewPriority ?? null;
     this.skipped = options?.skipped ?? [];
     if (this.refreshProvider) this.lastSyncedAt = new Date();
 
@@ -308,9 +244,7 @@ export class DiffContentView implements ContentView {
     this.element.appendChild(this.skippedEl);
     this.renderSkipped();
 
-    // Content row: the diff (grows) beside the priority panel (docks right,
-    // shrinks the diff only while open). A flex row so the diff reflows on its
-    // own when the panel hides — no manual width math, no re-render.
+    // Content row contains the scrollable diff canvas.
     const contentRow = document.createElement('div');
     contentRow.className = 'krypton-diff__content-row';
     this.element.appendChild(contentRow);
@@ -341,14 +275,6 @@ export class DiffContentView implements ContentView {
       this.fileContainer.removeEventListener('wheel', this.cancelVerticalScrollOnUserInput);
       this.fileContainer.removeEventListener('pointerdown', this.cancelVerticalScrollOnUserInput);
     });
-
-    // Priority panel (spec 160 ext) — docked, hidden until toggled with `p`.
-    if (this.reviewPriority) {
-      this.priorityListEl = document.createElement('div');
-      this.priorityListEl.className = 'krypton-diff__priority';
-      this.priorityListEl.hidden = true;
-      contentRow.appendChild(this.priorityListEl);
-    }
 
     // File-list overlay — hidden until toggled with `t`
     this.listEl = document.createElement('div');
@@ -383,11 +309,6 @@ export class DiffContentView implements ContentView {
       this.renderCurrentFile();
     }
 
-    // spec 160: pull the lane's reading-order hints. The full diff is already
-    // on screen (above); this re-renders once with folds/markers when it
-    // resolves (an in-process control call), so the human first sees everything,
-    // then the routine churn collapses — never the other way around.
-    if (this.reviewPriority) void this.refreshPriority();
   }
 
   /** Set callback to invoke when user presses q/Escape to close */
@@ -437,28 +358,9 @@ export class DiffContentView implements ContentView {
     this.navEl.appendChild(stats);
     this.navEl.appendChild(mode);
     this.appendFocusReadout();
-    this.appendPrioritySummary();
     this.appendReviewIndicator();
     this.appendSyncIndicator();
     this.appendHelpHint();
-  }
-
-  /** Static `N high · N routine` count of the lane's reported ranges across the
-   *  whole diff (spec 160) — depth, never motion, matching the sync/backpressure
-   *  philosophy. Counts reported regions, not folded hunks (a region is the unit
-   *  the lane chose to flag). Hidden when nothing was reported. */
-  private appendPrioritySummary(): void {
-    if (!this.reviewPriority || this.priorityRanges.length === 0) return;
-    const high = this.priorityRanges.filter((r) => r.level === 'high').length;
-    const routine = this.priorityRanges.filter((r) => r.level === 'routine').length;
-    const parts: string[] = [];
-    if (high > 0) parts.push(`${high} high`);
-    if (routine > 0) parts.push(`${routine} routine`);
-    if (parts.length === 0) return;
-    const el = document.createElement('span');
-    el.className = 'krypton-diff__priority-summary';
-    el.textContent = parts.join(' · ');
-    this.navEl.appendChild(el);
   }
 
   /** Focus-hunk readout (spec 158 ext, B) — `hunk L<a>–<b>` for the hunk `c` would
@@ -477,11 +379,7 @@ export class DiffContentView implements ContentView {
   private appendHelpHint(): void {
     const el = document.createElement('span');
     el.className = 'krypton-diff__help-hint';
-    // Advertise the priority panel only when there is something to jump to.
-    const hasPriority = !!this.reviewPriority && this.priorityRanges.length > 0;
-    const hints: KeyHint[] = hasPriority
-      ? [{ keys: ['p'], label: 'priority' }, { keys: ['?'], label: 'help' }]
-      : [{ keys: ['?'], label: 'help' }];
+    const hints: KeyHint[] = [{ keys: ['?'], label: 'help' }];
     el.replaceChildren(...keyHintNodes(hints));
     this.navEl.appendChild(el);
   }
@@ -1142,8 +1040,6 @@ export class DiffContentView implements ContentView {
     // Pins must run AFTER draw — renderNav (which runs before the redraw) would
     // mark the about-to-be-deleted DOM (Codex-1 Warning-1).
     this.renderPins();
-    // spec 160: fold routine hunks / mark high ones on the freshly-drawn DOM.
-    this.applyReviewPriority();
     // spec 158 ext: pre-measure hunks + mark the viewport-top focus hunk + readout.
     this.rebuildFocusCache();
   }
@@ -1152,7 +1048,6 @@ export class DiffContentView implements ContentView {
   private renderLargePlaceholder(totalLines: number): void {
     this.focusCache = [];
     this.focusIndex = -1;
-    this.highHunkAnchors = [];
     this.setFocusReadout(null);
     const msg = document.createElement('div');
     msg.className = 'krypton-diff__empty';
@@ -1175,74 +1070,9 @@ export class DiffContentView implements ContentView {
       && !this.forcedLargeFiles.has(this.fileKey(file));
   }
 
-  // ─── Review priority (spec 160) ───
-
-  /** Pull the lane's report on demand and re-render the current file with the
-   *  resulting folds/markers. A pull, like the review-targets roster — a freshly
-   *  opened or just-refreshed diff always sees current state. */
-  private async refreshPriority(): Promise<void> {
-    if (!this.reviewPriority) return;
-    try {
-      const snap = await this.reviewPriority.resolve();
-      this.priorityRanges = Array.isArray(snap?.ranges) ? snap.ranges : [];
-    } catch {
-      this.priorityRanges = [];
-    }
-    if (this.files.length > 0) {
-      const scroll = this.fileContainer.scrollTop;
-      this.renderCurrentFile();
-      this.fileContainer.scrollTop = scroll;
-    }
-  }
-
-  /** Fold routine hunks and mark high ones on the current file's drawn DOM.
-   *  Maps each git/diff2html hunk to the reported ranges (same file, overlapping
-   *  new-side lines) and takes the highest level. A hunk that no range overlaps
-   *  stays normal; a range that maps to no hunk is silently dropped — the failure
-   *  mode is always under-collapse (show more), never over-collapse (ADR-0009). */
-  private applyReviewPriority(): void {
-    this.highHunkAnchors = [];
-    if (!this.reviewPriority || this.priorityRanges.length === 0) return;
-    const file = this.currentFilePath();
-    if (!file) return;
-    const ranges = this.priorityRanges.filter((r) => r.file === file);
-    if (ranges.length === 0) return;
-
-    // The NEW (right) panel carries the post-change line numbers the ranges are
-    // anchored to. Side-by-side has two panels (old left / new right); the
-    // line-by-line renderer has one tbody whose cells carry both numbers.
-    const panels = Array.from(this.fileContainer.querySelectorAll('.d2h-file-side-diff'));
-    const sideBySide = panels.length > 1;
-    const newScope: ParentNode = sideBySide ? panels[1] : this.fileContainer;
-    const newTbody = newScope.querySelector('.d2h-diff-tbody');
-    if (!newTbody) return;
-
-    const newHunks = this.splitHunks(newTbody);
-    if (newHunks.length === 0) return;
-    const oldTbody = sideBySide ? panels[0]?.querySelector('.d2h-diff-tbody') ?? null : null;
-    const oldHunks = oldTbody ? this.splitHunks(oldTbody) : [];
-
-    const fileKey = this.fileKey(this.files[this.currentFileIndex]);
-    newHunks.forEach((hunk, i) => {
-      const level = this.hunkPriority(hunk, ranges);
-      const key = `${fileKey}#${i}`;
-      if (level === 'routine' && !this.expandedHunks.has(key)) {
-        this.foldHunk(hunk, key, true);
-        if (oldHunks[i]) this.foldHunk(oldHunks[i], key, false);
-      } else if (level === 'high') {
-        if (hunk.header) this.highHunkAnchors.push(hunk.header);
-        // Badge the header that carries the @@ context text: the old/left panel
-        // in side-by-side, or the sole panel in line-by-line. Row tint on both.
-        const old = oldHunks[i];
-        this.markHigh(hunk, !old);
-        if (old) this.markHigh(old, true);
-      }
-    });
-  }
-
   /** Partition a panel tbody into hunks. diff2html emits ONE tbody per panel
    *  with all hunks inside, each prefixed by a `.d2h-info` block-header row;
-   *  hunk index N is the same in both side-by-side panels (paired folding). */
+   *  hunk index N is the same in both side-by-side panels. */
   private splitHunks(tbody: Element | null): RenderedHunk[] {
     if (!tbody) return [];
     const hunks: RenderedHunk[] = [];
@@ -1261,371 +1091,6 @@ export class DiffContentView implements ContentView {
       }
     }
     return hunks;
-  }
-
-  /** Highest priority of any reported range overlapping the hunk's new-side
-   *  lines. A hunk with no new-side lines (pure deletion) can't be anchored on
-   *  the new side and stays normal. */
-  private hunkPriority(hunk: RenderedHunk, ranges: ReviewPriorityRange[]): HunkPriority {
-    const lines: number[] = [];
-    for (const row of hunk.rows) {
-      const info = this.lineInfoForRow(row);
-      if (info && info.side === 'new') lines.push(info.line);
-    }
-    if (lines.length === 0) return 'normal';
-    return priorityForLineRange(Math.min(...lines), Math.max(...lines), ranges);
-  }
-
-  /** Collapse a routine hunk's content rows to a single in-place summary row.
-   *  `withLabel` shows the count on the new (right) panel only — the old panel's
-   *  spacer keeps the side-by-side rows aligned without duplicating the text. */
-  private foldHunk(hunk: RenderedHunk, key: string, withLabel: boolean): void {
-    if (hunk.rows.length === 0) return;
-    const colSpan = hunk.rows[0].children.length || 2;
-    for (const row of hunk.rows) (row as HTMLElement).style.display = 'none';
-    const summary = document.createElement('tr');
-    summary.className = 'krypton-diff__fold';
-    summary.dataset.foldKey = key;
-    const cell = document.createElement('td');
-    cell.colSpan = colSpan;
-    cell.className = 'krypton-diff__fold-cell';
-    if (withLabel) {
-      const n = hunk.rows.length;
-      cell.append(`▸ ${n} routine line${n === 1 ? '' : 's'} — `, keyCap('Enter'), ' to expand');
-    } else {
-      cell.innerHTML = '&nbsp;';
-    }
-    summary.appendChild(cell);
-    const anchor = hunk.header ?? hunk.rows[0];
-    anchor.parentElement?.insertBefore(
-      summary,
-      hunk.header ? hunk.header.nextSibling : hunk.rows[0],
-    );
-    // Mouse is secondary, but a click on the summary expands the fold.
-    summary.addEventListener('click', () => this.expandHunk(key));
-  }
-
-  /** Expand a folded hunk: remember it open for the session and re-render (which
-   *  rebuilds the rows the fold hid). Scroll is preserved. */
-  private expandHunk(key: string): void {
-    this.expandedHunks.add(key);
-    const scroll = this.fileContainer.scrollTop;
-    this.renderCurrentFile();
-    this.fileContainer.scrollTop = scroll;
-  }
-
-  /** Mark a high hunk: a full-cell tint on its rows + a heading-colour badge on
-   *  the block header. Never a left accent rail (house rule). */
-  private markHigh(hunk: RenderedHunk, withBadge: boolean): void {
-    for (const row of hunk.rows) row.classList.add('krypton-diff__hl-high');
-    if (withBadge && hunk.header && !hunk.header.querySelector('.krypton-diff__high-badge')) {
-      const badge = document.createElement('span');
-      badge.className = 'krypton-diff__high-badge';
-      badge.textContent = '◆ high';
-      const content = hunk.header.querySelector('.d2h-code-side-line, .d2h-code-line') ?? hunk.header.lastElementChild;
-      content?.appendChild(badge);
-    }
-  }
-
-  /** Jump to the next/previous high hunk (spec 160). Distinct from n/N which walk
-   *  all hunks — this targets only what the lane flagged high. */
-  private navigateHighHunk(delta: number): void {
-    if (this.highHunkAnchors.length === 0) return;
-    const scrollTop = this.fileContainer.scrollTop;
-    const navigationTop = this.verticalNavigationTop(delta);
-    const containerTop = this.fileContainer.getBoundingClientRect().top;
-    const offsets = this.highHunkAnchors.map(
-      (el) => el.getBoundingClientRect().top - containerTop + scrollTop,
-    );
-    let target: Element | null = null;
-    if (delta > 0) {
-      for (let i = 0; i < offsets.length; i++) {
-        if (offsets[i] > navigationTop + 10) {
-          target = this.highHunkAnchors[i];
-          break;
-        }
-      }
-      target = target ?? this.highHunkAnchors[0]; // wrap to first
-    } else {
-      for (let i = offsets.length - 1; i >= 0; i--) {
-        if (offsets[i] < navigationTop - 10) {
-          target = this.highHunkAnchors[i];
-          break;
-        }
-      }
-      target = target ?? this.highHunkAnchors[this.highHunkAnchors.length - 1];
-    }
-    this.scrollElementVerticallyIntoView(target, 'start');
-  }
-
-  /** Expand the routine fold nearest the top of the viewport (Enter). Returns
-   *  true if one was expanded. */
-  private expandNearestFold(): boolean {
-    const folds = Array.from(this.fileContainer.querySelectorAll<HTMLElement>('.krypton-diff__fold'));
-    if (folds.length === 0) return false;
-    const containerTop = this.fileContainer.getBoundingClientRect().top;
-    const target =
-      folds.find((f) => f.getBoundingClientRect().bottom - containerTop > 0) ?? folds[0];
-    const key = target.dataset.foldKey;
-    if (!key) return false;
-    this.expandHunk(key);
-    return true;
-  }
-
-  // ─── Priority panel (spec 160 ext) — cross-file live-preview dock ───
-
-  /** Resolve every reported range to a diff file index, dropping ranges whose
-   *  file is not in the current diff (drift), and sort `high` first then by file
-   *  order. Builds the panel rows + the preview targets. */
-  private buildPriorityItems(): void {
-    this.priorityItems = [];
-    for (const range of this.priorityRanges) {
-      const fileIndex = this.files.findIndex((f) => this.fileKey(f) === range.file);
-      if (fileIndex < 0) continue;
-      this.priorityItems.push({ range, fileIndex });
-    }
-    const rank = (level: string): number => (level === 'high' ? 0 : 1);
-    this.priorityItems.sort(
-      (a, b) =>
-        rank(a.range.level) - rank(b.range.level) ||
-        a.fileIndex - b.fileIndex ||
-        a.range.lineStart - b.range.lineStart,
-    );
-  }
-
-  /** Open the dock and preview the first item. Remembers the current diff
-   *  position so `Esc` can restore it. No-op when nothing was reported. */
-  private openPriorityList(): void {
-    if (!this.priorityListEl) return;
-    this.buildPriorityItems();
-    if (this.priorityItems.length === 0) return;
-    this.priorityReturnFile = this.currentFileIndex;
-    this.priorityReturnScroll = this.fileContainer.scrollTop;
-    this.priorityOpen = true;
-    this.prioritySelectedIndex = 0;
-    this.priorityListEl.hidden = false;
-    this.renderPriorityList();
-    this.previewSelected(true);
-  }
-
-  /** Close the dock. `restore` (Esc) returns the diff to where it was when the
-   *  panel opened — a cancelled browse; `Enter`/`q`/`p` keep the previewed spot. */
-  private closePriorityList(restore: boolean): void {
-    if (!this.priorityOpen) return;
-    this.priorityOpen = false;
-    if (this.priorityPreviewTimer !== null) {
-      window.clearTimeout(this.priorityPreviewTimer);
-      this.priorityPreviewTimer = null;
-    }
-    if (this.priorityListEl) this.priorityListEl.hidden = true;
-    this.clearPreviewHighlight();
-    if (restore) {
-      if (this.currentFileIndex !== this.priorityReturnFile && this.files[this.priorityReturnFile]) {
-        this.currentFileIndex = this.priorityReturnFile;
-        this.renderCurrentFile();
-      }
-      this.fileContainer.scrollTop = this.priorityReturnScroll;
-    }
-  }
-
-  private onPriorityKey(e: KeyboardEvent): boolean {
-    switch (e.key) {
-      case 'j':
-      case 'ArrowDown':
-        this.movePrioritySelection(1);
-        return true;
-      case 'k':
-      case 'ArrowUp':
-        this.movePrioritySelection(-1);
-        return true;
-      case 'g':
-        this.jumpPrioritySelection(e.shiftKey ? this.priorityItems.length - 1 : 0);
-        return true;
-      case 'G':
-        this.jumpPrioritySelection(this.priorityItems.length - 1);
-        return true;
-      case 'Enter':
-        this.closePriorityList(false);
-        return true;
-      case 'Escape':
-        this.closePriorityList(true);
-        return true;
-      case 'q':
-      case 'p':
-        this.closePriorityList(false);
-        return true;
-      default:
-        return true; // modal: swallow everything so the diff never scrolls behind
-    }
-  }
-
-  private movePrioritySelection(delta: number): void {
-    const n = this.priorityItems.length;
-    if (n === 0) return;
-    this.prioritySelectedIndex = (this.prioritySelectedIndex + delta + n) % n;
-    this.renderPriorityList();
-    this.previewSelected(false);
-  }
-
-  private jumpPrioritySelection(index: number): void {
-    const n = this.priorityItems.length;
-    if (n === 0) return;
-    this.prioritySelectedIndex = Math.max(0, Math.min(index, n - 1));
-    this.renderPriorityList();
-    this.previewSelected(false);
-  }
-
-  /** Live preview: scroll the diff to the selected range and tint it. Same-file
-   *  moves are immediate; a file switch needs a re-render, so it is debounced
-   *  (~80ms) to coalesce fast `j`/`k` runs — the panel selection still updates
-   *  every keystroke, the diff catches up on the pause. `immediate` (open / a
-   *  single jump) skips the debounce. */
-  private previewSelected(immediate: boolean): void {
-    const item = this.priorityItems[this.prioritySelectedIndex];
-    if (!item) return;
-    if (this.priorityPreviewTimer !== null) {
-      window.clearTimeout(this.priorityPreviewTimer);
-      this.priorityPreviewTimer = null;
-    }
-    if (item.fileIndex === this.currentFileIndex) {
-      this.highlightAndScrollToRange(item.range);
-      return;
-    }
-    const apply = (): void => {
-      this.currentFileIndex = item.fileIndex;
-      this.renderCurrentFile();
-      this.highlightAndScrollToRange(item.range);
-    };
-    if (immediate) {
-      apply();
-    } else {
-      this.priorityPreviewTimer = window.setTimeout(() => {
-        this.priorityPreviewTimer = null;
-        apply();
-      }, 80);
-    }
-  }
-
-  private clearPreviewHighlight(): void {
-    for (const el of Array.from(this.fileContainer.querySelectorAll('.krypton-diff__preview-row'))) {
-      el.classList.remove('krypton-diff__preview-row');
-    }
-  }
-
-  /** Tint the hunk overlapping the range and scroll it into view. For a folded
-   *  routine hunk the content rows are hidden, so tint + scroll its block header
-   *  / fold summary row instead. Best-effort, like the high marker. */
-  private highlightAndScrollToRange(range: ReviewPriorityRange): void {
-    this.cancelVerticalScroll();
-    this.clearPreviewHighlight();
-    const panels = Array.from(this.fileContainer.querySelectorAll('.d2h-file-side-diff'));
-    const sideBySide = panels.length > 1;
-    const newScope: ParentNode = sideBySide ? panels[1] : this.fileContainer;
-    const newTbody = newScope.querySelector('.d2h-diff-tbody');
-    if (!newTbody) return;
-    const hunks = this.splitHunks(newTbody);
-
-    let target: Element | null = null;
-    for (const hunk of hunks) {
-      const lines: number[] = [];
-      for (const row of hunk.rows) {
-        const info = this.lineInfoForRow(row);
-        if (info && info.side === 'new') lines.push(info.line);
-      }
-      if (lines.length === 0) continue;
-      if (Math.min(...lines) <= range.lineEnd && Math.max(...lines) >= range.lineStart) {
-        if (hunk.header) hunk.header.classList.add('krypton-diff__preview-row');
-        const visible = hunk.rows.filter((r) => (r as HTMLElement).style.display !== 'none');
-        for (const row of visible) row.classList.add('krypton-diff__preview-row');
-        // Folded routine hunk: tint its in-place summary row too.
-        const fold = (hunk.header?.nextElementSibling ?? hunk.rows[0]?.previousElementSibling) ?? null;
-        if (fold && fold.classList.contains('krypton-diff__fold')) {
-          fold.classList.add('krypton-diff__preview-row');
-        }
-        target = hunk.header ?? visible[0] ?? hunk.rows[0];
-        break;
-      }
-    }
-    target?.scrollIntoView({ behavior: 'auto', block: 'center' });
-  }
-
-  /** Single-letter status badge for a level, mirroring the diff's own markers
-   *  (`◆ high`, `▸ routine`) so the panel and the diff body read identically. */
-  private renderPriorityList(): void {
-    const root = this.priorityListEl;
-    if (!root) return;
-    root.innerHTML = '';
-
-    const high = this.priorityItems.filter((it) => it.range.level === 'high').length;
-    const routine = this.priorityItems.length - high;
-    const header = document.createElement('div');
-    header.className = 'krypton-diff__priority-head';
-    const title = document.createElement('span');
-    title.textContent = 'Priority';
-    const counts = document.createElement('span');
-    counts.className = 'krypton-diff__priority-counts';
-    counts.textContent = `${high} high · ${routine} routine`;
-    header.appendChild(title);
-    header.appendChild(counts);
-    root.appendChild(header);
-
-    const items = document.createElement('div');
-    items.className = 'krypton-diff__priority-items';
-    root.appendChild(items);
-
-    let lastLevel: string | null = null;
-    this.priorityItems.forEach((it, i) => {
-      if (it.range.level !== lastLevel) {
-        lastLevel = it.range.level;
-        const group = document.createElement('div');
-        group.className = 'krypton-diff__priority-group';
-        group.textContent = it.range.level === 'high' ? 'High — read first' : 'Routine — folded';
-        items.appendChild(group);
-      }
-      const row = document.createElement('div');
-      row.className = 'krypton-diff__priority-item';
-      if (i === this.prioritySelectedIndex) row.classList.add('krypton-diff__priority-item--selected');
-
-      const top = document.createElement('div');
-      top.className = 'krypton-diff__priority-item-top';
-      const badge = document.createElement('span');
-      badge.className = `krypton-diff__priority-badge krypton-diff__priority-badge--${it.range.level}`;
-      badge.textContent = it.range.level === 'high' ? '◆ high' : '▸ routine';
-      const lines = document.createElement('span');
-      lines.className = 'krypton-diff__priority-lines';
-      lines.textContent = `L${it.range.lineStart}–${it.range.lineEnd}`;
-      top.appendChild(badge);
-      top.appendChild(lines);
-
-      const path = document.createElement('span');
-      path.className = 'krypton-diff__priority-path';
-      path.textContent = this.filePath(this.files[it.fileIndex]);
-
-      row.appendChild(top);
-      row.appendChild(path);
-      if (it.range.reason) {
-        const reason = document.createElement('span');
-        reason.className = 'krypton-diff__priority-reason';
-        reason.textContent = it.range.reason;
-        row.appendChild(reason);
-      }
-      // Mouse is secondary, but a click previews the row immediately.
-      row.addEventListener('click', () => this.jumpPrioritySelection(i));
-      items.appendChild(row);
-    });
-
-    const footer = document.createElement('div');
-    footer.className = 'krypton-diff__priority-footer';
-    footer.replaceChildren(...keyHintNodes([
-      { keys: ['j', 'k'], label: 'preview', keySeparator: '/' },
-      { keys: ['Enter'], label: 'keep' },
-      { keys: ['Esc'], label: 'back' },
-      { keys: ['q'], label: 'close' },
-    ]));
-    root.appendChild(footer);
-
-    (items.querySelectorAll('.krypton-diff__priority-item')[this.prioritySelectedIndex] as HTMLElement | undefined)
-      ?.scrollIntoView({ block: 'nearest' });
   }
 
   private readonly cancelVerticalScrollOnUserInput = (): void => {
@@ -1716,7 +1181,6 @@ export class DiffContentView implements ContentView {
     if (this.helpOpen) return this.onHelpKey(e);
     if (this.listOpen) return this.onFileListKey(e);
     if (this.commentsOverlayOpen) return this.onCommentsKey(e);
-    if (this.priorityOpen) return this.onPriorityKey(e);
 
     if (e.key === '?') {
       this.openHelp();
@@ -1739,28 +1203,6 @@ export class DiffContentView implements ContentView {
       this.forcedLargeFiles.add(this.fileKey(this.files[this.currentFileIndex]));
       this.renderCurrentFile();
       return true;
-    }
-
-    // Review priority (spec 160): `}`/`{` jump only between high hunks (n/N still
-    // walk all hunks); Enter expands the routine fold nearest the viewport top.
-    if (this.reviewPriority) {
-      if (e.key === '}') {
-        this.navigateHighHunk(1);
-        return true;
-      }
-      if (e.key === '{') {
-        this.navigateHighHunk(-1);
-        return true;
-      }
-      if (e.key === 'Enter') {
-        return this.expandNearestFold();
-      }
-      // `p` opens the cross-file priority panel (no-op when nothing was
-      // reported — degrades to today's diff).
-      if (e.key === 'p') {
-        this.openPriorityList();
-        return true;
-      }
     }
 
     switch (e.key) {
@@ -2097,17 +1539,6 @@ export class DiffContentView implements ContentView {
       });
     }
 
-    if (this.reviewPriority) {
-      sections.push({
-        title: 'Priority',
-        rows: [
-          [['p'], 'priority panel (cross-file, live preview)'],
-          [['}', '{'], 'next / prev high hunk'],
-          [['Enter'], 'expand folded routine hunk'],
-        ],
-      });
-    }
-
     sections.push({
       title: 'General',
       rows: [
@@ -2231,18 +1662,6 @@ export class DiffContentView implements ContentView {
     this.updateSyncIndicator();
     try {
       const result = await this.refreshProvider();
-      // spec 160: re-pull the priority report alongside the diff so the
-      // re-mapped folds/markers land in the SAME render as the new hunks (no
-      // flash of full-then-folded on a live refresh). Best-effort — a failed
-      // pull just leaves the diff untriaged.
-      if (this.reviewPriority) {
-        try {
-          const snap = await this.reviewPriority.resolve();
-          this.priorityRanges = Array.isArray(snap?.ranges) ? snap.ranges : [];
-        } catch {
-          this.priorityRanges = [];
-        }
-      }
       this.syncFailed = false;
       this.lastSyncedAt = new Date();
       this.applyRefresh(result);
@@ -2282,34 +1701,6 @@ export class DiffContentView implements ContentView {
       this.renderEmpty();
       this.refreshedCallback?.(0);
       return;
-    }
-
-    // Priority panel open: the human is browsing the previewed region, not a
-    // scroll position. Re-map ranges to the new file set and render the selected
-    // item's file ONCE here (the panel path owns the single draw — don't also run
-    // the file-preserving render below, which would draw twice).
-    if (this.priorityOpen) {
-      if (this.priorityPreviewTimer !== null) {
-        window.clearTimeout(this.priorityPreviewTimer);
-        this.priorityPreviewTimer = null;
-      }
-      this.buildPriorityItems();
-      if (this.priorityItems.length > 0) {
-        this.prioritySelectedIndex = Math.min(this.prioritySelectedIndex, this.priorityItems.length - 1);
-        this.priorityReturnFile = Math.min(this.priorityReturnFile, this.files.length - 1);
-        const item = this.priorityItems[this.prioritySelectedIndex];
-        this.currentFileIndex = item.fileIndex;
-        this.renderCurrentFile();
-        this.renderPriorityList();
-        this.highlightAndScrollToRange(item.range);
-        this.refreshedCallback?.(this.files.length);
-        return;
-      }
-      // Everything the panel pointed at drifted away — close it and fall through
-      // to the normal file-preserving refresh.
-      this.priorityOpen = false;
-      if (this.priorityListEl) this.priorityListEl.hidden = true;
-      this.clearPreviewHighlight();
     }
 
     // Preserve the file the human was reading; if it left the diff, clamp to
@@ -2384,10 +1775,6 @@ export class DiffContentView implements ContentView {
     if (this.debounceTimer !== null) {
       window.clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
-    }
-    if (this.priorityPreviewTimer !== null) {
-      window.clearTimeout(this.priorityPreviewTimer);
-      this.priorityPreviewTimer = null;
     }
     if (this.focusRaf !== null) {
       window.cancelAnimationFrame(this.focusRaf);

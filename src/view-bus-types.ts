@@ -67,20 +67,11 @@ export interface SignalValueMap {
   // score (ADR-0004); it means "N rounds recorded — press to inspect", not
   // "act on me" (contrast the attention gauge).
   'review:quality': { sourceId: string; totalReviews: number };
-  // spec 162: count of `high` review-priority ranges across this harness's
-  // lanes (mark_review_priority roll-up), published globally so the workspace
-  // footer can show a neutral "read these first" depth indicator regardless of
-  // focused view. `sourceId` identifies the publishing harness so the footer
-  // sums across all of them. A harness publishes `highCount: 0` for its id on
-  // dispose. Neutral, never coloured — review priority is an advisory reading
-  // hint (ADR-0009), not an action queue; it means "N spots marked to read
-  // first — press to inspect", not "act on me".
-  'review:priority': { sourceId: string; highCount: number };
   // spec 213: liveness of an off-machine backend Krypton talks to, published by
   // the probe scheduler and after every `#push`. `backendId` keys the footer's
   // map so a second backend needs no footer change; `xenon` is the only one
   // today. `state: 'off'` removes the entry (a switched-off backend is not a
-  // fault and must not advertise itself). Unlike the review/priority gauges
+  // fault and must not advertise itself). Unlike the review gauge
   // this one IS coloured (ADR-0017): a broken link is demand, not depth —
   // every publish silently fails until the human acts.
   'system:backend-link': {

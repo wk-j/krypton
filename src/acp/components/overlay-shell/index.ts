@@ -106,9 +106,7 @@ export interface OverlayShellProps {
   /** The foot. `KeyHintBar`'s root IS `.${block}__foot`, so nothing wraps it. */
   readonly hints?: KeyHintBarProps;
   /**
-   * Empty-state text. When set it replaces `body` AND drops the foot, which is
-   * what both overlay shells do today (`acp-harness-view.ts:5320-5325`,
-   * `review-priority-overlay.ts:89-95` both return before appending the foot).
+   * Empty-state text. When set it replaces `body` AND drops the foot.
    */
   readonly empty?: string;
   readonly parts?: OverlayShellParts;

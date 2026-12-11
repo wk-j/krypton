@@ -52,7 +52,6 @@ kwf prompt recall "Why do we use this database?"
 kwf prompt fix-github-issue owner/repo#123
 kwf prompt create-github-issue "Describe the bug here" -R owner/repo
 kwf prompt learn abcdef123 --repo my-project --output docs/learning.md
-kwf prompt timeline trace "authentication changes"
 kwf prompt handoff --output notes/handoff.md
 kwf prompt resume --handoff-file notes/handoff.md
 kwf prompt daily 2026-11-30 --evidence-file notes/evidence.md
@@ -63,7 +62,7 @@ kwf prompt handle-github-issue owner/repo#123
 kwf prompt wiki --json
 ```
 
-The 14 workflows above are the instruction catalog; `list` also shows the `e2e` runtime. `list`/`show` expose prerequisites,
+The 13 workflows above are the instruction catalog; `list` also shows the `e2e` runtime. `list`/`show` expose prerequisites,
 effects and adaptations. Quote text containing spaces. `--` ends option parsing,
 e.g. `kwf prompt wiki -- --json` uses `--json` as a hint, not an output flag.
 An optional leading `#` must be quoted: `kwf show '#wiki'`.
@@ -131,7 +130,7 @@ upward search) and, except `init`/`case`/`report`'s plain text, `--json`.
   must not stage or commit the bundle; another project may not gitignore it.
 - Several original workflows request **natural Thai output**, retaining technical
   terms in English. This policy is preserved; a translation option is not included.
-- Reviews, Polly/Debby/Salty, global lessons, Rails, dispatch, publishing, and
+- Reviews, Polly/Debby/Salty, Rails, dispatch, publishing, and
   UI/session operations are excluded because their runtime is not portable.
   External tldraw integration is deferred. Unsupported names explain the reason.
 

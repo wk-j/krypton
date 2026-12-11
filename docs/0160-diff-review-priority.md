@@ -1,6 +1,6 @@
 # Diff Review Priority — Implementation Spec
 
-> Status: Implemented
+> Status: Retired by [spec 420](./0420-remove-review-mcp-tools.md)
 > Date: 2026-06-14
 > Milestone: M8 — Polish
 > Decision record: [ADR-0009](adr/0009-diff-review-priority-is-lane-self-reported.md)

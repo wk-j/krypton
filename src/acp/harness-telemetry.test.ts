@@ -24,7 +24,6 @@ interface TestHarness {
   openItems: JudgementItem[];
   stats: Map<string, LaneTriageStats>;
   reviews: Map<string, ReviewOutcome[]>;
-  priorities: Map<string, number>;
   metrics: Map<string, LaneResourceSample>;
   loops: Map<string, TelemetryReviewLoop>;
 }
@@ -83,7 +82,6 @@ function makeHarness(): TestHarness {
     openItems: [],
     stats: new Map(),
     reviews: new Map(),
-    priorities: new Map(),
     metrics: new Map(),
     loops: new Map(),
   };
@@ -122,10 +120,6 @@ function makePublisher(harness: TestHarness): HarnessTelemetryPublisher {
     reviewQualityStore: {
       totalReviews: () => [...harness.reviews.values()].reduce((sum, rows) => sum + rows.length, 0),
       historyFor: (laneId) => harness.reviews.get(laneId) ?? [],
-    },
-    reviewPriorityStore: {
-      highCount: () => [...harness.priorities.values()].reduce((sum, count) => sum + count, 0),
-      highCountFor: (laneId) => harness.priorities.get(laneId) ?? 0,
     },
     metricsFor: (laneId) => harness.metrics.get(laneId) ?? null,
     reviewLoopFor: (laneId) => harness.loops.get(laneId) ?? null,
@@ -180,7 +174,6 @@ describe('HarnessTelemetryPublisher', () => {
     harness.summaries[0] = laneSummary('lane-1', 'Claude-1', 'busy', { inboxDepth: 2 });
     harness.openItems = [judgement('lane-1')];
     harness.reviews.set('lane-1', [review('lane-1')]);
-    harness.priorities.set('lane-1', 3);
     harness.summaries.push(laneSummary('lane-2', 'Codex-1', 'idle'));
     harness.lanes.push({ id: 'lane-2', activeTurnStartedAt: null });
     harness.bus.emit({ type: 'lane:status', payload: { laneId: 'lane-1', prev: 'idle', next: 'busy', at: 2 } });
@@ -192,7 +185,7 @@ describe('HarnessTelemetryPublisher', () => {
     await flushPublish();
 
     const kinds = lastSnapshot().recentEvents.map((event: TelemetryEvent) => event.kind);
-    expect(kinds).toEqual(expect.arrayContaining(['status', 'peer', 'attention', 'review', 'priority', 'lane']));
+    expect(kinds).toEqual(expect.arrayContaining(['status', 'peer', 'attention', 'review', 'lane']));
     expect(lastSnapshot().recentEvents.some((event: TelemetryEvent) => event.kind === 'lane' && event.detail === 'closed')).toBe(true);
   });
 
@@ -223,7 +216,6 @@ describe('HarnessTelemetryPublisher', () => {
     const harness = makeHarness();
     makePublisher(harness);
     await flushPublish();
-    expect(lastSnapshot().schemaVersion).toBe(4);
     expect(lastSnapshot().lanes[0].reviewLoop).toBeNull();
 
     harness.loops.set('lane-1', reviewLoop());
@@ -320,7 +312,6 @@ describe('HarnessTelemetryPublisher', () => {
     const lane = snapshots()[0].lanes[0];
     expect(lane.observedTurns).toBe(0);
     expect(lane.reviews).toBe(0);
-    expect(lane.highPriority).toBe(0);
   });
 
   it('skips invoke when disposed after snapshot construction', async () => {
@@ -343,10 +334,6 @@ describe('HarnessTelemetryPublisher', () => {
       reviewQualityStore: {
         totalReviews: () => 0,
         historyFor: () => [],
-      },
-      reviewPriorityStore: {
-        highCount: () => 0,
-        highCountFor: () => 0,
       },
       metricsFor: () => null,
       reviewLoopFor: () => null,

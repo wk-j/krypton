@@ -1,6 +1,6 @@
 # Review Board Is Opt-In — Implementation Spec
 
-> Status: Implemented
+> Status: Superseded by [spec 420](./0420-remove-review-mcp-tools.md); Board command modes are retired
 > Date: 2026-10-14
 > Milestone: M-ACP — Harness
 > Builds on: 145 (`#review` fan-out) · 211 (Review Board) · 276 (`#review pass`) · 146 (review quality matrix)

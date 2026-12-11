@@ -18,7 +18,6 @@ function lane(over: Partial<TelemetryLane> & Pick<TelemetryLane, 'id' | 'display
     inboxDepth: 0,
     attnOpen: 0,
     reviews: 0,
-    highPriority: 0,
     cpuPercent: null,
     rssMb: null,
     procCount: 0,
@@ -36,7 +35,6 @@ function snapshot(over: Partial<TelemetrySnapshot> & Pick<TelemetrySnapshot, 'ha
     generatedAt: NOW,
     attention: { openCount: 0, maxReversibility: null, items: [] },
     reviewTotal: 0,
-    highPriorityTotal: 0,
     lanes: [],
     foreignPeers: [],
     recentEvents: [],
@@ -176,7 +174,7 @@ describe('DashboardPage', () => {
     expect(text(busy!, '.lb-dashboard__turn')).toBe('turn active 42s');
     expect(text(busy!, '.lb-dashboard__value--accent')).toBe('63%');
     expect(text(busy!, '.lb-dashboard__mem .lb-dashboard__value')).toBe('1.5 GB');
-    expect([...busy!.querySelectorAll('.lb-chip')].map((c) => c.textContent)).toEqual(['attn 1', 'rev 2', 'pri 0', 'peer 0']);
+    expect([...busy!.querySelectorAll('.lb-chip')].map((c) => c.textContent)).toEqual(['attn 1', 'rev 2', 'peer 0']);
     expect(busy?.querySelector('.lb-chip--alert')?.textContent).toBe('attn 1');
 
     const loop = busy?.querySelector<HTMLElement>('.lb-dashboard__loop');
