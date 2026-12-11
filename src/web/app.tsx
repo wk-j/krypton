@@ -34,11 +34,23 @@ import { PermissionDecision } from './permission';
 import { QUESTION_DIGITS, QuestionDecision, QuestionPrompt, useQuestionCard } from './question';
 import type { QuestionReply } from './question';
 import type { QuestionPayload } from '../acp/ask-user-question';
+import type { TicketDockAction } from '../acp/harness-ticket-helpers';
+import type {
+  ActiveTicketSnapshot,
+  TicketActionReply,
+  TicketCommandReply,
+  TicketSelectReply,
+} from '../acp/harness-view-types';
 import { chunkTarget } from './desktop-transcript';
 import type { FollowUpPick } from './desktop-transcript';
 import { agentLinkOpenAction } from '../acp/harness-markdown';
 import { canSend, coalesce, harnessIds, isBusy, pickLane } from './store';
 import type { LaneRow, PendingPermission } from './store';
+import { parseWebTicketCommand } from './ticket-commands';
+import { WebTicketDock } from './ticket-dock';
+import type { WebActiveTicket } from './ticket-dock';
+import { WebTicketPicker } from './ticket-picker';
+import type { TicketSelection } from './ticket-picker';
 import { Transcript, TranscriptController } from './transcript';
 
 type Link = 'connecting' | 'live' | 'reconnecting' | 'ended';
@@ -63,6 +75,7 @@ const LINK_TONE = { connecting: 'warn', live: 'ok', reconnecting: 'warn', ended:
 
 /** Remembered per browser (this origin), like the session token. */
 const SIDEBAR_KEY = 'harness-web.sidebar';
+const TICKET_DOCK_KEY = 'harness-web.ticket-dock';
 
 function sidebarStored(): boolean {
   try {
@@ -72,9 +85,18 @@ function sidebarStored(): boolean {
   }
 }
 
+function ticketDockStored(): boolean {
+  try {
+    return localStorage.getItem(TICKET_DOCK_KEY) !== 'hidden';
+  } catch {
+    return true;
+  }
+}
+
 const HINTS: readonly WebKeyHint[] = [
   { keys: ['j', 'k'], label: 'lane', keySeparator: ' / ' },
   { keys: ['b'], label: 'lane rail' },
+  { keys: ['t'], label: 'ticket' },
   { keys: ['i'], label: 'write' },
   { keys: ['u'], label: 'attach' },
   { keys: ['Enter'], label: 'send' },
@@ -131,6 +153,10 @@ export function HarnessWebApp(): JSX.Element {
   const [dragOver, setDragOver] = useState(false);
   const [sending, setSending] = useState(false);
   const [sidebar, setSidebar] = useState(sidebarStored);
+  const [ticketDockShown, setTicketDockShown] = useState(ticketDockStored);
+  const [activeTicket, setActiveTicket] = useState<WebActiveTicket | null>(null);
+  const [ticketPickerOpen, setTicketPickerOpen] = useState(false);
+  const [ticketActing, setTicketActing] = useState(false);
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const [answering, setAnswering] = useState(false);
   const [diffStats, setDiffStats] = useState<ReadonlyMap<string, WorkingDiffStat | null>>(new Map());
@@ -256,6 +282,24 @@ export function HarnessWebApp(): JSX.Element {
     [],
   );
 
+  // Spec 419: the selected lane's Harness owns one active working ticket.
+  const refreshTicket = useMemo(
+    () =>
+      coalesce(async () => {
+        const lane = selectedRef.current;
+        if (lane === null) {
+          setActiveTicket(null);
+          return;
+        }
+        const reply = await op<ActiveTicketSnapshot | null>('ticket.active', { lane }).catch((error: unknown) => {
+          if (error instanceof SessionEndedError) throw error;
+          return null;
+        });
+        if (selectedRef.current === lane) setActiveTicket(reply?.ticket ?? null);
+      }),
+    [],
+  );
+
   const onMessage = useCallback(
     (message: SseMessage): void => {
       const fail = (error: unknown): void => reportRef.current(error);
@@ -265,12 +309,15 @@ export function HarnessWebApp(): JSX.Element {
           refreshTheme().catch(fail);
         }
         refreshRoster()
-          .then(() => Promise.all([refreshTranscript(), refreshPermissions(), refreshDiffStats()]))
+          .then(() => Promise.all([refreshTranscript(), refreshPermissions(), refreshDiffStats(), refreshTicket()]))
           .catch(fail);
         return;
       }
       const event = parseStreamEvent(message);
       if (!event) return;
+      if (event.kind === 'ticket_changed' || event.kind === 'issue_status') {
+        refreshTicket().catch(fail);
+      }
       if (event.kind === 'status' && event.lane) {
         const next = (event.payload as { next?: unknown } | null)?.next;
         if (typeof next === 'string') {
@@ -283,7 +330,10 @@ export function HarnessWebApp(): JSX.Element {
         refreshRoster().then(() => refreshDiffStats()).catch(fail);
       }
       // A finished turn is when the counts move (spec 220 refreshes on lane idle too).
-      if (event.kind === 'stop') refreshDiffStats().catch(fail);
+      if (event.kind === 'stop') {
+        refreshDiffStats().catch(fail);
+        refreshTicket().catch(fail);
+      }
       if (event.lane === null || event.lane !== selectedRef.current) return;
       const chunk = chunkTarget(event.kind, event.payload);
       if (chunk) {
@@ -309,7 +359,7 @@ export function HarnessWebApp(): JSX.Element {
         refreshPermissions().catch(fail);
       }
     },
-    [refreshDiffStats, refreshPermissions, refreshRoster, refreshTail, refreshTheme, refreshTranscript, reportRef, transcript],
+    [refreshDiffStats, refreshPermissions, refreshRoster, refreshTail, refreshTheme, refreshTicket, refreshTranscript, reportRef, transcript],
   );
   const onMessageRef = useLatest(onMessage);
 
@@ -324,11 +374,14 @@ export function HarnessWebApp(): JSX.Element {
   // A theme changed in Krypton while the tab was away shows when it returns.
   useEffect(() => {
     const sync = (): void => {
-      if (document.visibilityState === 'visible') refreshTheme().catch(() => undefined);
+      if (document.visibilityState === 'visible') {
+        refreshTheme().catch(() => undefined);
+        refreshTicket().catch(() => undefined);
+      }
     };
     document.addEventListener('visibilitychange', sync);
     return () => document.removeEventListener('visibilitychange', sync);
-  }, [refreshTheme]);
+  }, [refreshTheme, refreshTicket]);
 
   // Edits made outside a lane (a terminal, an editor) emit no event: poll while
   // the page is on screen, stop while it is hidden.
@@ -357,10 +410,12 @@ export function HarnessWebApp(): JSX.Element {
   useEffect(() => {
     transcript.clear();
     setPermissions([]);
+    setActiveTicket(null);
     if (selected === null) return;
     refreshTranscript().catch((error: unknown) => reportRef.current(error));
     refreshPermissions().catch((error: unknown) => reportRef.current(error));
-  }, [selected, refreshTranscript, refreshPermissions, reportRef, transcript]);
+    refreshTicket().catch((error: unknown) => reportRef.current(error));
+  }, [selected, refreshTranscript, refreshPermissions, refreshTicket, reportRef, transcript]);
 
   // The event stream, reconnecting with backoff until the session ends.
   useEffect(() => {
@@ -472,11 +527,136 @@ export function HarnessWebApp(): JSX.Element {
     return () => window.removeEventListener('paste', onWindowPaste);
   }, [attachFilesRef]);
 
+  const setTicketDockVisible = useCallback((visible: boolean): void => {
+    setTicketDockShown(visible);
+    try {
+      localStorage.setItem(TICKET_DOCK_KEY, visible ? 'shown' : 'hidden');
+    } catch {
+      // Private mode: the choice lasts until reload.
+    }
+  }, []);
+
+  const toggleTicketDock = useCallback((): void => {
+    setTicketDockShown((shown) => {
+      const next = !shown;
+      try {
+        localStorage.setItem(TICKET_DOCK_KEY, next ? 'shown' : 'hidden');
+      } catch {
+        // Private mode: the choice lasts until reload.
+      }
+      return next;
+    });
+  }, []);
+
+  const openTicketPicker = useCallback((): boolean => {
+    if (!lane || link === 'ended') return false;
+    if (lane.remote) {
+      notify('Tickets are unavailable in a remote Harness', 'error', 5000);
+      return true;
+    }
+    setTicketPickerOpen(true);
+    return true;
+  }, [lane, link, notify]);
+
+  const runTicketAction = useCallback(
+    async (verb: TicketDockAction): Promise<void> => {
+      const target = selectedRef.current;
+      if (target === null || ticketActing) return;
+      setTicketActing(true);
+      try {
+        await op<TicketActionReply>('ticket.action', { lane: target, verb });
+        notify(`Started #${verb} in ${target}`, 'ok', 3000);
+      } catch (error) {
+        report(error);
+      } finally {
+        setTicketActing(false);
+        refreshTicket().catch(() => undefined);
+      }
+    },
+    [ticketActing, notify, report, refreshTicket],
+  );
+
+  const selectTicket = useCallback(
+    async ({ row, action }: TicketSelection): Promise<void> => {
+      const target = selectedRef.current;
+      if (target === null || ticketActing) return;
+      setTicketActing(true);
+      setTicketPickerOpen(false);
+      try {
+        const params: Record<string, unknown> = { lane: target, action };
+        if (row.kind === 'local' && row.ticketId) params.ticketId = row.ticketId;
+        else if (row.url) params.issueUrl = row.url;
+        const reply = await op<TicketSelectReply>('ticket.select', params);
+        if (selectedRef.current === target) setActiveTicket(reply.snapshot.ticket);
+        if (reply.snapshot.ticket) setTicketDockVisible(true);
+        const ticketId = reply.snapshot.ticket?.id ?? row.title;
+        notify(
+          reply.started ? `Started #${action} in ${target}` : `ticket active → ${ticketId}`,
+          'ok',
+          3000,
+        );
+      } catch (error) {
+        report(error);
+      } finally {
+        setTicketActing(false);
+        refreshTicket().catch(() => undefined);
+      }
+    },
+    [ticketActing, setTicketDockVisible, notify, report, refreshTicket],
+  );
+
   const send = useCallback(async (): Promise<void> => {
     const target = selectedRef.current;
     const text = draft.trim();
     const staged = target !== null ? (stagedByLaneRef.current.get(target) ?? []) : [];
     if (target === null || (!text && staged.length === 0) || sending) return;
+    const ticketCmd = parseWebTicketCommand(text);
+    if (ticketCmd !== null) {
+      if (staged.length > 0) {
+        notify('Built-in #ticket commands do not accept attachments', 'error', 5000);
+        return;
+      }
+      if (lane?.remote) {
+        notify('Tickets are unavailable in a remote Harness', 'error', 5000);
+        return;
+      }
+      if (ticketCmd.kind === 'open-picker') {
+        setDraft('');
+        setTicketPickerOpen(true);
+        return;
+      }
+      if (ticketCmd.kind === 'toggle-dock') {
+        setDraft('');
+        if (!activeTicket) {
+          notify('no working ticket set', 'info', 3000);
+          return;
+        }
+        toggleTicketDock();
+        return;
+      }
+      if (ticketCmd.kind === 'ticket-action') {
+        setDraft('');
+        await runTicketAction(ticketCmd.verb);
+        return;
+      }
+      setSending(true);
+      try {
+        const reply = await op<TicketCommandReply>('ticket.command', {
+          lane: target,
+          args: ticketCmd.args,
+        });
+        setDraft('');
+        if (selectedRef.current === target) setActiveTicket(reply.snapshot.ticket);
+        if (reply.snapshot.ticket) setTicketDockVisible(true);
+        notify(reply.message, 'ok', 4000);
+      } catch (error) {
+        report(error);
+      } finally {
+        setSending(false);
+        refreshTicket().catch(() => undefined);
+      }
+      return;
+    }
     setSending(true);
     try {
       const reply = await op<{ status: string; queueDepth?: number }>('lane.send', {
@@ -499,7 +679,18 @@ export function HarnessWebApp(): JSX.Element {
     } finally {
       setSending(false);
     }
-  }, [draft, sending, notify, report]);
+  }, [
+    draft,
+    sending,
+    lane,
+    activeTicket,
+    toggleTicketDock,
+    runTicketAction,
+    setTicketDockVisible,
+    refreshTicket,
+    notify,
+    report,
+  ]);
 
   const cancel = useCallback((): boolean => {
     const target = selectedRef.current;
@@ -725,6 +916,8 @@ export function HarnessWebApp(): JSX.Element {
     },
     { key: 'x', label: 'Skip the question', when: questionArmed, run: () => card?.skip() },
     { key: 'b', label: 'Show / hide the lane rail', when: () => lane !== null, run: toggleSidebar },
+    { key: 't', label: 'Pick or manage working ticket', when: () => lane !== null && !lane.remote, run: openTicketPicker },
+    { key: 'T', label: 'Show / hide the ticket dock', when: () => activeTicket !== null, run: toggleTicketDock },
     { key: 'f', label: 'Follow-ups from the latest reply', when: () => lane !== null, run: openFollowUps },
   ];
   useKeymap(bindings);
@@ -740,6 +933,7 @@ export function HarnessWebApp(): JSX.Element {
   useSpinnerTicker(link === 'live' && lanes.some((row) => row.status === 'busy'));
 
   const railShown = sidebar || lane === null;
+  const dockVisible = lane !== null && activeTicket !== null && ticketDockShown;
   const activity = status === 'needs_permission' ? (pending ? 'waiting for permission' : card ? 'waiting for an answer' : '') : '';
   const footHints = pending ? PERMISSION_HINTS : card ? questionHints(card.payload.wire) : HINTS;
   const linkNotice = link === 'ended'
@@ -780,6 +974,7 @@ export function HarnessWebApp(): JSX.Element {
     'acp-harness',
     'acp-harness--zen',
     railShown ? null : 'acp-harness--left-panel-hidden',
+    dockVisible ? 'acp-harness--dock-active' : null,
     dragOver ? 'acp-harness--drag-over' : null,
     'harness-web',
   ]
@@ -823,8 +1018,12 @@ export function HarnessWebApp(): JSX.Element {
                   stat={diffStats.get(lane.harnessId)}
                   activity={activity}
                   railShown={sidebar}
+                  hasTicket={activeTicket !== null}
+                  ticketDockShown={ticketDockShown}
                   keysOff={link === 'ended'}
                   onToggleRail={toggleSidebar}
+                  onTickets={(): void => void openTicketPicker()}
+                  onToggleTicketDock={toggleTicketDock}
                   onModel={(): void => void openPicker('model')}
                   onMode={(): void => void openPicker('mode')}
                   onActions={(): void => void openPicker('actions')}
@@ -834,6 +1033,17 @@ export function HarnessWebApp(): JSX.Element {
             )}
           </div>
         </div>
+        <WebTicketDock
+          ticket={activeTicket}
+          shown={dockVisible}
+          laneName={lane?.displayName ?? null}
+          laneStatus={lane?.status ?? null}
+          laneRemote={lane?.remote ?? false}
+          keysOff={link === 'ended'}
+          acting={ticketActing}
+          onHide={(): void => setTicketDockVisible(false)}
+          onAction={(verb): void => void runTicketAction(verb)}
+        />
       </div>
 
       {lane !== null ? (
@@ -892,6 +1102,15 @@ export function HarnessWebApp(): JSX.Element {
         {notice ? <div className={`harness-web__notice harness-web__notice--${notice.tone}`}>{notice.text}</div> : null}
       </div>
       {controls.element}
+      <WebTicketPicker
+        open={ticketPickerOpen}
+        lane={lane}
+        laneCount={lanes.length}
+        busy={ticketActing}
+        onClose={(): void => setTicketPickerOpen(false)}
+        onSelect={(selection): void => void selectTicket(selection)}
+        onError={report}
+      />
     </div>
   );
 }

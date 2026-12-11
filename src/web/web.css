@@ -54,8 +54,11 @@
   .harness-web__stage .krypton-key-hint { display: none; }
 
   /* ── Rail ──────────────────────────────────────────────────── */
-  /* A little wider than the desktop rail: each key also names its project. */
+  /* A little wider than the desktop rail: each key also names its project.
+     When the right ticket dock is also open, tighten to the desktop width so
+     the centre pane keeps room for the lane head. */
   .harness-web.acp-harness--zen { --acp-zen-rail-width: clamp(220px, 18vw, 300px); }
+  .harness-web.acp-harness--zen.acp-harness--dock-active { --acp-zen-rail-width: clamp(180px, 14vw, 240px); }
   .harness-web .acp-harness__rail-entry { width: 100%; cursor: pointer; }
   .harness-web__rail-diff { flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; }
   .harness-web .acp-harness__rail-entry:focus-visible { outline: 1px solid var(--mat-lit); outline-offset: 2px; }
@@ -68,6 +71,14 @@
   /* ── Lane ──────────────────────────────────────────────────── */
   /* The desktop name opens Session Info; here it does nothing. */
   .harness-web .acp-harness__lane--active .acp-harness__lane-name { cursor: default; }
+  /* The head's chips yield and clip before the trailing action keys do, so
+     narrower center panes (e.g. rail + 352px ticket dock) never slice the keys. */
+  .harness-web .acp-harness__lane-head {
+    grid-template-columns: 2ch minmax(4ch, max-content) minmax(0, max-content) minmax(0, 1fr) minmax(0, auto) max-content;
+  }
+  .harness-web .acp-harness__lane-activity { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .harness-web.acp-harness--dock-active .acp-harness__lane-actions { gap: 4px; }
+  .harness-web.acp-harness--dock-active .acp-harness__review-thread-action { padding: 0 6px; gap: 4px; }
   .harness-web .acp-harness__review-thread-action kbd { font-size: 1em; }
   /* The project capsule (rail hidden): `b / c` stays short, the full path is its title. */
   .harness-web__lane-where { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; text-transform: none; }
@@ -102,10 +113,28 @@
   }
   /* Controls focus with a lit outline (DESIGN.md "Focus"). */
   .harness-web .acp-harness__input-line:focus-within,
-  .harness-web__filter:focus-within {
+  .harness-web__filter:focus-within,
+  .harness-web .acp-ticket__filter:focus-within {
     outline: 1px solid var(--mat-lit);
     outline-offset: 1px;
   }
+
+  /* Ticket dock & picker interactive pointer cursors (desktop uses default cursor),
+     plus centered `›` hide glyph (the reset overrides UA button centering). */
+  .harness-web .acp-ticket-dock__head button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  .harness-web .acp-ticket-dock__head button,
+  .harness-web .acp-dock-action:not(:disabled),
+  .harness-web .acp-ticket__tab,
+  .harness-web .acp-ticket__row:not(.acp-ticket__row--unavailable),
+  .harness-web .acp-ticket__action:not(:disabled) {
+    cursor: pointer;
+  }
+  .harness-web .acp-harness__ticket-overlay { z-index: 60; }
 
   /* A pressable key legend: its cap reacts like a key face. */
   .harness-web__hint { cursor: pointer; }
@@ -245,9 +274,38 @@
 
   .harness-web__confirm-text { margin: 0 0 16px; color: var(--krypton-fg, #d8e8d8); line-height: 1.5; }
 
+  /* With both rail and dock open below 1120px, overlay the dock below the 28px
+     lane head so the center pane's head keys stay uncovered and unclipped. */
+  @container (max-width: 1120px) {
+    .harness-web.acp-harness--dock-active:not(.acp-harness--left-panel-hidden) .acp-harness__dashboard {
+      margin-right: 0;
+    }
+    .harness-web.acp-harness--dock-active:not(.acp-harness--left-panel-hidden) .acp-harness__dock {
+      top: 28px;
+      width: min(352px, 100%);
+      background: var(--mat-brush), var(--mat-plate), var(--agent-surface-solid, rgba(2, 5, 10, 0.96));
+      box-shadow:
+        inset 1px 0 0 var(--mat-bevel-hi),
+        inset 0 1px 0 var(--mat-bevel-hi),
+        -1px 0 0 var(--mat-bevel-lo),
+        -12px 0 28px rgba(0, 0, 0, 0.45);
+    }
+  }
+
+  /* When the dock switches to an overlay below 960px (rail hidden too), keep it
+     below the 28px lane head so the web head keys stay uncovered. */
+  @container (max-width: 959px) {
+    .harness-web.acp-harness--dock-active .acp-harness__dock {
+      top: 28px;
+    }
+  }
+
   /* ── Narrow: the rail stacks above the lane (as before spec 414). The command
    *    centre's seam then spans the full width, not from the rail's edge. ── */
   @media (max-width: 760px) {
+    .harness-web.acp-harness--dock-active:not(.acp-harness--left-panel-hidden) .acp-harness__dock {
+      top: 0;
+    }
     .harness-web.acp-harness--zen:not(.acp-harness--left-panel-hidden) .acp-harness__dashboard {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: minmax(0, 30vh) minmax(0, 1fr);

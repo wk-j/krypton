@@ -26,10 +26,10 @@ const WEB_SOURCES = files(WEB_DIR, (name) => /\.tsx?$/.test(name) && !/\.test\.t
 /** Every class selector a desktop sheet declares. */
 const DESKTOP_CLASSES = new Set(
   [...files(join(SRC_DIR, 'styles'), (name) => name.endsWith('.css')), ...files(join(SRC_DIR, 'acp', 'components'), (name) => name.endsWith('.css'))]
-    .flatMap((path) => [...readFileSync(path, 'utf8').matchAll(/\.((?:acp-harness|acp-review-thread)__[a-z0-9_-]+)/g)].map((match) => match[1])),
+    .flatMap((path) => [...readFileSync(path, 'utf8').matchAll(/\.((?:acp-harness|acp-review-thread|acp-ticket|acp-ticket-dock)__[a-z0-9_-]+)/g)].map((match) => match[1])),
 );
 
-const DESKTOP_CLASS = /\b((?:acp-harness|acp-review-thread)__[a-z0-9_-]+)/g;
+const DESKTOP_CLASS = /\b((?:acp-harness|acp-review-thread|acp-ticket|acp-ticket-dock)__[a-z0-9_-]+)/g;
 
 interface Use {
   readonly file: string;

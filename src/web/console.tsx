@@ -217,9 +217,15 @@ export interface LaneHeadProps {
   /** The head's activity text (what the lane waits on). */
   readonly activity: string;
   readonly railShown: boolean;
+  /** Whether this lane's Harness has an active working ticket. */
+  readonly hasTicket: boolean;
+  /** Whether the Ticket Dock right panel is shown. */
+  readonly ticketDockShown: boolean;
   /** The lane keys (model, mode, actions) are off: the session ended. */
   readonly keysOff: boolean;
   onToggleRail(): void;
+  onTickets(): void;
+  onToggleTicketDock(): void;
   onModel(): void;
   onMode(): void;
   onActions(): void;
@@ -294,6 +300,22 @@ export function LaneHead(props: LaneHeadProps): JSX.Element {
           expanded={railShown}
           onClick={props.onToggleRail}
         />
+        <HeadKey
+          label="ticket"
+          cap="t"
+          title={lane.remote ? 'Tickets are unavailable in a remote Harness' : 'Pick or manage working ticket'}
+          disabled={keysOff || lane.remote}
+          onClick={props.onTickets}
+        />
+        {props.hasTicket ? (
+          <HeadKey
+            label="dock"
+            cap="T"
+            title={props.ticketDockShown ? 'Hide the ticket panel' : 'Show the ticket panel'}
+            expanded={props.ticketDockShown}
+            onClick={props.onToggleTicketDock}
+          />
+        ) : null}
         <HeadKey label="model" cap="m" title="Change model" disabled={keysOff} onClick={props.onModel} />
         <HeadKey label="mode" cap="p" title="Change permission mode" disabled={keysOff} onClick={props.onMode} />
         <HeadKey label="lane" cap="x" title="Restart or close" disabled={keysOff} onClick={props.onActions} />

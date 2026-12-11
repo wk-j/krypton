@@ -19,6 +19,8 @@ import type { AcpClient } from './client';
 import type { ComputerApprovalRequest } from './computer-approval';
 import type { QuestionTarget } from './elicitation';
 import type { UiFenceEntry } from './genui/types';
+import type { DockActionState } from './components/dock-action';
+import type { TicketDockAction, TicketPickerAction } from './harness-ticket-helpers';
 import type { HarnessNotice } from './harness-notice';
 import type { TelemetryReviewLoop } from './harness-telemetry-schema';
 import type {
@@ -1083,14 +1085,49 @@ export interface ActiveTicketSnapshot {
     id: string;
     title: string;
     status: LocalTicketStatus;
-    github: null | { issueKey: string; issueUrl: string; state?: string };
+    github: null | {
+      issueKey: string;
+      issueUrl: string;
+      repo?: string;
+      number?: number;
+      state?: string;
+    };
     worker: null | { laneDisplayName: string };
     contextExcerpt: string | null;
     resourceCount: number;
     resources: Array<{ name: string; sizeBytes: number }>;
     analysis: null | { markdownCount: number; attachmentCount: number };
     lastProgressSummary: string | null;
+    actions?: Readonly<Record<TicketDockAction, DockActionState>> | null;
   };
+}
+
+/** spec 419: control-API ticket picker list reply. */
+export interface TicketListReply {
+  harnessId: string;
+  source: 'local' | 'github';
+  rows: TicketPickerRow[];
+}
+
+/** spec 419: control-API ticket picker select / action reply. */
+export interface TicketSelectReply {
+  snapshot: ActiveTicketSnapshot;
+  action: TicketPickerAction;
+  started: boolean;
+}
+
+/** spec 419: control-API ticket dock issue action reply. */
+export interface TicketActionReply {
+  started: boolean;
+  verb: TicketDockAction;
+  lane: string;
+  ticketId: string;
+}
+
+/** spec 419: control-API built-in `#ticket` command reply. */
+export interface TicketCommandReply {
+  message: string;
+  snapshot: ActiveTicketSnapshot;
 }
 
 /** spec 194/238: one row in the `#ticket` picker. */

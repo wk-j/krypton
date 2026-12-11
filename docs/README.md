@@ -61,6 +61,7 @@ Listed by spec number. Older specs remain in this directory.
 | 416 | [Remove Timeline & Global Lessons](./0416-remove-timeline-and-lessons.md) |
 | 417 | [Harness Web Transcript Images](./0417-harness-web-transcript-images.md) |
 | 418 | [Remove the HTML Inspect Picker](./0418-remove-html-inspect-picker.md) |
+| 419 | [Harness Web Ticket UI (Dock + Picker + `#ticket`)](./0419-harness-web-tickets.md) |
 
 ## ADRs (38)
 
@@ -104,6 +105,7 @@ Listed by spec number. Older specs remain in this directory.
 | 36 | [Harness Web follows Krypton Console, not the loopback kit](./adr/0036-harness-web-follows-krypton-console.md) |
 | 37 | [Harness Web may send images and file attachments](./adr/0037-harness-web-may-send-images-and-attachments.md) |
 | 38 | [Harness Web may read retained transcript images](./adr/0038-harness-web-may-read-retained-transcript-images.md) |
+| 39 | [Harness Web may inspect and manage working tickets](./adr/0039-harness-web-may-manage-tickets.md) |
 
 ## Also
 

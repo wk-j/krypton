@@ -86,6 +86,10 @@ pub const ADVERTISED_OPERATIONS: &[&str] = &[
     "github.list-issues",
     "github.unlink-issue",
     "ticket.active",
+    "ticket.list",
+    "ticket.select",
+    "ticket.action",
+    "ticket.command",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -326,3 +326,137 @@ describe('#ticket picker order', () => {
     expect(selected?.textContent).toBe('Scratch');
   });
 });
+
+describe('spec 419 control API ticket operations', () => {
+  function controlDouble(active: LocalTicketDetail | null = LINKED) {
+    const idleLane = laneDouble({ id: 'lane-2', displayName: 'claude-2', status: 'idle' });
+    const busyLane = laneDouble({ id: 'lane-1', displayName: 'codex-1', status: 'busy' });
+    const published: Array<string | null> = [];
+    const verbs: VerbCall[] = [];
+    const host = {
+      element: document.createElement('div'),
+      harnessMemoryId: 'harness-1',
+      lanes: [busyLane, idleLane],
+      isPanelHidden: () => false,
+      applyPanelsCommand: () => undefined,
+      setDockTabAvailable: () => undefined,
+      dockTabShown: () => true,
+      flashChip: () => undefined,
+      invalidate: () => undefined,
+      activeLane: () => busyLane,
+      controlLane: (params: Record<string, unknown>) => {
+        const target = [busyLane, idleLane].find((l) => l.displayName === params.lane);
+        if (!target) throw Object.assign(new Error('unknown lane'), { code: 'unknown_lane', retryable: false });
+        return target;
+      },
+      parseIssueRef: (input: string) => {
+        const m = /^(?:https:\/\/github\.com\/)?([^/\s]+\/[^/\s#]+)(?:\/issues\/|#)(\d+)$/.exec(input.trim());
+        return m ? { repo: m[1], number: Number(m[2]), url: `https://github.com/${m[1]}/issues/${m[2]}` } : null;
+      },
+      githubReference: (ref: { repo: string; number: number; url: string }) => ({
+        issueKey: `${ref.repo}#${ref.number}`,
+        issueUrl: ref.url,
+        repo: ref.repo,
+        number: ref.number,
+        title: `${ref.repo}#${ref.number}`,
+        state: 'open' as const,
+        fetchedAt: 0,
+      }),
+      runWorkspaceCommand: vi.fn(async () => '[]'),
+      recordJournal: () => undefined,
+      issueBinding: () => null,
+      runGithubIssuePromptVerb: async (target: HarnessLane, verb: string, args: string[]) => {
+        verbs.push({ lane: target.displayName, verb, args });
+      },
+      trackCommandRun: async (_target: HarnessLane, _text: string, work: () => Promise<void>) => {
+        await work();
+      },
+      publishTicketChanged: (ticketId: string | null) => {
+        published.push(ticketId);
+      },
+    } as unknown as HarnessTicketHost;
+    const ctl = new HarnessTicketController(host);
+    ctl.mountDock();
+    ctl.activeTicket = active;
+    return { ctl, host, idleLane, busyLane, published, verbs };
+  }
+
+  it('includes github repo, number, and pre-computed action states in ticket.active', () => {
+    const { ctl, idleLane } = controlDouble(LINKED);
+    ctl.beginAction(idleLane, 'analyze-github-issue');
+    const snap = ctl.controlActiveTicket({ lane: 'claude-2' });
+    expect(snap.ticket?.github).toMatchObject({
+      issueKey: 'wk/krypton#342',
+      repo: 'wk/krypton',
+      number: 342,
+      state: 'open',
+    });
+    expect(snap.ticket?.actions?.['analyze-github-issue']).toMatchObject({
+      kind: 'running',
+      badge: 'running · claude-2',
+    });
+    expect(JSON.stringify(snap)).not.toMatch(/relativePath|contextMarkdown|fetchedAt/);
+  });
+
+  it('runs ticket.action against params.lane rather than desktop activeLane()', async () => {
+    const { ctl, verbs } = controlDouble(LINKED);
+    // Desktop activeLane is busy codex-1, but web targets idle claude-2.
+    const reply = await ctl.controlRunTicketAction({ lane: 'claude-2', verb: 'analyze-github-issue' });
+    expect(reply).toEqual({
+      started: true,
+      verb: 'analyze-github-issue',
+      lane: 'claude-2',
+      ticketId: 'KR-331',
+    });
+    expect(verbs).toEqual([
+      { lane: 'claude-2', verb: 'analyze-github-issue', args: ['https://github.com/wk/krypton/issues/342'] },
+    ]);
+    await expect(ctl.controlRunTicketAction({ lane: 'codex-1', verb: 'analyze-github-issue' }))
+      .rejects.toMatchObject({ code: 'lane_busy' });
+  });
+
+  it('lists local and GitHub tickets via ticket.list', async () => {
+    const { ctl, host } = controlDouble(LINKED);
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue([TICKET]);
+    const localReply = await ctl.controlListTickets({ lane: 'claude-2', source: 'local' });
+    expect(localReply.source).toBe('local');
+    expect(localReply.rows).toHaveLength(1);
+
+    vi.mocked(host.runWorkspaceCommand).mockResolvedValueOnce(JSON.stringify([
+      { number: 99, title: 'GH Issue 99', labels: [{ name: 'bug' }], state: 'OPEN', url: 'https://github.com/wk/krypton/issues/99' },
+    ]));
+    const ghReply = await ctl.controlListTickets({ lane: 'claude-2', source: 'github' });
+    expect(ghReply.source).toBe('github');
+    expect(ghReply.rows[0]).toMatchObject({ kind: 'github', number: 99, title: 'GH Issue 99' });
+  });
+
+  it('runs web-safe #ticket commands and rejects desktop-only add/open/path', async () => {
+    const { ctl, published } = controlDouble(null);
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === 'acp_create_ticket_bundle') return TICKET;
+      if (cmd === 'acp_append_ticket_note') return { ...TICKET, contextExcerpt: 'New note' };
+      if (cmd === 'acp_update_ticket_status') return { ...TICKET, status: 'blocked' };
+      return null;
+    });
+
+    const created = await ctl.controlTicketCommand({ lane: 'claude-2', args: ['new', 'Ticket', 'panel'] });
+    expect(created.message).toBe('ticket created → KR-331');
+    expect(created.snapshot.ticket?.id).toBe('KR-331');
+    expect(published).toContain('KR-331');
+
+    const noted = await ctl.controlTicketCommand({ lane: 'claude-2', args: ['note', 'New', 'note'] });
+    expect(noted.message).toBe('ticket note added');
+    expect(noted.snapshot.ticket?.contextExcerpt).toBe('New note');
+
+    const cleared = await ctl.controlTicketCommand({ lane: 'claude-2', args: ['clear'] });
+    expect(cleared.snapshot.ticket).toBeNull();
+    expect(published[published.length - 1]).toBeNull();
+
+    for (const blocked of [['add', '/etc/passwd'], ['open'], ['path']]) {
+      await expect(ctl.controlTicketCommand({ lane: 'claude-2', args: blocked }))
+        .rejects.toMatchObject({ code: 'unsupported_operation' });
+    }
+  });
+});

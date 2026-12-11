@@ -2178,12 +2178,23 @@ export class AcpHarnessView implements ContentView {
   ): Promise<unknown> {
     if (
       this.remoteRuntimeId
-      && (operation.startsWith('xenon.') || operation.startsWith('github.'))
+      && (
+        operation.startsWith('xenon.')
+        || operation.startsWith('github.')
+        || operation === 'ticket.list'
+        || operation === 'ticket.select'
+        || operation === 'ticket.action'
+        || operation === 'ticket.command'
+      )
     ) {
       throw controlError('unsupported_operation', `${operation} is unavailable for a remote Harness`);
     }
     if (operation === 'lane.list') return this.controlLaneList();
     if (operation === 'ticket.active') return this.ticketCtl.controlActiveTicket(params);
+    if (operation === 'ticket.list') return this.ticketCtl.controlListTickets(params);
+    if (operation === 'ticket.select') return this.ticketCtl.controlSelectTicket(params);
+    if (operation === 'ticket.action') return this.ticketCtl.controlRunTicketAction(params);
+    if (operation === 'ticket.command') return this.ticketCtl.controlTicketCommand(params);
     if (operation === 'lane.spawn') {
       const backendId = requiredString(params, 'backendId');
       if (!this.pickerEntries.some((entry) => entry.id === backendId)) {
@@ -16956,6 +16967,14 @@ export class AcpHarnessView implements ContentView {
       issueBinding: (issueKey) => view.issueBindings.get(issueKey) ?? null,
       runGithubIssuePromptVerb: (lane, verb, args) => view.runGithubIssuePromptVerb(lane, verb, args),
       trackCommandRun: (lane, text, work) => view.trackCommandRun(lane, text, work),
+      publishTicketChanged: (ticketId) => {
+        if (!view.harnessMemoryId) return;
+        publishControlEvent({
+          harnessId: view.harnessMemoryId,
+          kind: 'ticket_changed',
+          payload: { ticketId },
+        });
+      },
     };
   }
 

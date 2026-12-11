@@ -7,7 +7,9 @@
 > selected lane's harness-local active Ticket Panel snapshot; spec 415 — `lane.send`
 > accepts optional `images` (max 4, PNG/JPEG/GIF/WebP, 5 MiB each) and `files`
 > (max 4, 5 MiB each, 24 MiB total; 32 MiB body cap on `/control/v1/operations`),
-> materialized into private `/tmp` directories in Rust before dispatching to the frontend.
+> materialized into private `/tmp` directories in Rust before dispatching to the frontend;
+> spec 419 — `ticket.active` adds `github.repo`, `github.number`, and pre-computed `actions`,
+> plus `ticket.list`, `ticket.select`, `ticket.action`, `ticket.command`, and the `ticket_changed` SSE event.
 
 ## Trusted Live Assist adapter (spec 208)
 

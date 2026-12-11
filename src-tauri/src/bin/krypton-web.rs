@@ -55,6 +55,12 @@ const WEB_OPERATIONS: &[&str] = &[
     "app.theme",
     // spec 413 (ADR-0035): answer the head ask-user question / elicitation.
     "question.answer",
+    // spec 419 (ADR-0039): working-ticket dock, picker, issue actions & `#ticket` commands.
+    "ticket.active",
+    "ticket.list",
+    "ticket.select",
+    "ticket.action",
+    "ticket.command",
 ];
 /// A little over the control server's own 30 s round-trip timeout.
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(35);
@@ -875,6 +881,11 @@ mod tests {
             "lane.image",
             "app.theme",
             "question.answer",
+            "ticket.active",
+            "ticket.list",
+            "ticket.select",
+            "ticket.action",
+            "ticket.command",
         ];
         for operation in added {
             let reply = reqwest::Client::new()

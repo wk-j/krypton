@@ -165,6 +165,8 @@ export interface HarnessTicketHost extends HarnessViewHost {
   ): Promise<void>;
   /** Spec 343: `lane` shows `text` as a run chip until `work` settles, as a typed `#` command does. */
   trackCommandRun(lane: HarnessLane, text: string, work: () => Promise<void>): Promise<void>;
+  /** Spec 419: notify SSE control subscribers that the harness's active ticket or action states changed. */
+  publishTicketChanged?(ticketId: string | null): void;
 }
 
 /** Spec 278 mid-turn steering controller host. */

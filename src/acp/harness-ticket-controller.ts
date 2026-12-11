@@ -18,7 +18,11 @@ import type {
   LocalTicketDetail,
   LocalTicketSummary,
   LocalTicketStatus,
+  TicketActionReply,
+  TicketCommandReply,
+  TicketListReply,
   TicketPickerRow,
+  TicketSelectReply,
   TicketWorkerBinding,
 } from './harness-view-types';
 import type { StopReason } from './types';
@@ -46,6 +50,13 @@ import {
   isSameTicketPicker,
 } from './harness-ticket-helpers';
 import type { HarnessTicketHost } from './harness-view-host';
+
+function emitTicketChanged(
+  host: { publishTicketChanged?(ticketId: string | null): void } | undefined,
+  ticketId: string | null,
+): void {
+  host?.publishTicketChanged?.(ticketId);
+}
 
 export class HarnessTicketController {
   /** spec 238: the harness's shared project-local ticket (one per harness). */
@@ -129,6 +140,7 @@ export class HarnessTicketController {
       const previousIssueKey = this.activeTicket.github?.issueKey;
       this.activeTicket = event.payload.ticket;
       this.renderTicketDock();
+      emitTicketChanged(this.host, this.activeTicket?.id ?? null);
       const github = event.payload.ticket.github;
       if (github && github.issueKey !== previousIssueKey) {
         void this.enrichActiveTicket(event.payload.ticketId, github);
@@ -162,11 +174,24 @@ export class HarnessTicketController {
     this.ticketPickerCmp?.dispose();
   }
 
-  controlActiveTicket(params: Record<string, unknown>): ActiveTicketSnapshot {
-    this.host.controlLane(params);
+  private buildActiveTicketSnapshot(): ActiveTicketSnapshot {
     if (!this.host.harnessMemoryId) throw controlError('unknown_harness', 'harness is not ready');
     const ticket = this.activeTicket;
     if (!ticket) return { harnessId: this.host.harnessMemoryId, ticket: null };
+    const running = new Map<TicketDockAction, string>();
+    if (this.runningActions) {
+      for (const entry of this.runningActions.values()) {
+        if (entry.ticketId === ticket.id) running.set(entry.verb, entry.laneName);
+      }
+    }
+    const actions = ticket.github
+      ? ticketActionStates({
+          ticket,
+          binding: this.host.issueBinding?.(ticket.github.issueKey) ?? null,
+          running,
+          now: Date.now(),
+        })
+      : null;
     return {
       harnessId: this.host.harnessMemoryId,
       ticket: {
@@ -176,6 +201,8 @@ export class HarnessTicketController {
         github: ticket.github ? {
           issueKey: ticket.github.issueKey,
           issueUrl: ticket.github.issueUrl,
+          ...(ticket.github.repo !== undefined ? { repo: ticket.github.repo } : {}),
+          ...(ticket.github.number !== undefined ? { number: ticket.github.number } : {}),
           state: ticket.github.state,
         } : null,
         worker: this.ticketWorker?.ticketId === ticket.id
@@ -192,8 +219,286 @@ export class HarnessTicketController {
           attachmentCount: ticket.analysis.attachmentCount,
         } : null,
         lastProgressSummary: ticket.lastProgressSummary ?? null,
+        actions,
       },
     };
+  }
+
+  controlActiveTicket(params: Record<string, unknown>): ActiveTicketSnapshot {
+    this.host.controlLane(params);
+    return this.buildActiveTicketSnapshot();
+  }
+
+  /** spec 419: list local ticket bundles or GitHub issues for the web ticket picker. */
+  async controlListTickets(params: Record<string, unknown>): Promise<TicketListReply> {
+    this.host.controlLane(params);
+    const harnessId = this.host.harnessMemoryId;
+    if (!harnessId) throw controlError('unknown_harness', 'harness is not ready');
+    const rawSource = params.source;
+    if (rawSource !== undefined && rawSource !== 'local' && rawSource !== 'github') {
+      throw controlError('invalid_request', 'source must be "local" or "github"');
+    }
+    const source: 'local' | 'github' = rawSource === 'github' ? 'github' : 'local';
+    const local = await invoke<LocalTicketSummary[]>('acp_list_ticket_bundles', { harnessId });
+    if (source === 'local') {
+      const rows = orderTicketPickerRows(local.map((ticket): TicketPickerRow => ({
+        kind: 'local',
+        ticketId: ticket.id,
+        number: ticket.github?.number,
+        title: ticket.title,
+        labels: ticket.github ? [ticket.github.issueKey] : [],
+        state: ticket.status,
+        updatedAt: new Date(ticket.updatedAt).toISOString(),
+        url: ticket.github?.issueUrl,
+      })));
+      return { harnessId, source: 'local', rows };
+    }
+    try {
+      const raw = await this.host.runWorkspaceCommand(
+        'gh',
+        ['issue', 'list', '--json', 'number,title,labels,state,updatedAt,url', '--limit', '50'],
+      );
+      const parsed = JSON.parse(raw) as {
+        number: number;
+        title?: string;
+        labels?: { name: string }[];
+        state?: string;
+        updatedAt?: string;
+        url?: string;
+      }[];
+      const linked = new Set(local.map((ticket) => ticket.github?.issueKey).filter(Boolean));
+      const rows: TicketPickerRow[] = parsed
+        .filter((r) => typeof r.number === 'number' && typeof r.url === 'string')
+        .filter((r) => {
+          const ref = this.host.parseIssueRef(r.url ?? '');
+          return !ref || !linked.has(`${ref.repo}#${ref.number}`);
+        })
+        .map((r) => ({
+          kind: 'github' as const,
+          number: r.number,
+          title: r.title?.trim() ?? `#${r.number}`,
+          labels: (r.labels ?? []).map((l) => l.name),
+          state: r.state?.toLowerCase() === 'closed' ? 'closed' : 'open',
+          updatedAt: r.updatedAt,
+          url: r.url as string,
+        }));
+      return { harnessId, source: 'github', rows: orderTicketPickerRows(rows) };
+    } catch (e) {
+      console.warn('[acp-harness] GitHub ticket list unavailable:', e);
+      return {
+        harnessId,
+        source: 'github',
+        rows: [{
+          kind: 'unavailable',
+          title: 'GitHub unavailable',
+          labels: [],
+          state: 'open',
+        }],
+      };
+    }
+  }
+
+  /** spec 419: activate a local/GitHub ticket and optionally run a picker issue action in `lane`. */
+  async controlSelectTicket(params: Record<string, unknown>): Promise<TicketSelectReply> {
+    const lane = this.host.controlLane(params);
+    const harnessId = this.host.harnessMemoryId;
+    if (!harnessId) throw controlError('unknown_harness', 'harness is not ready');
+
+    const rawAction = params.action ?? 'set-ticket';
+    if (
+      rawAction !== 'set-ticket'
+      && rawAction !== 'analyze-github-issue'
+      && rawAction !== 'post-github-comment'
+      && rawAction !== 'fix-github-issue'
+    ) {
+      throw controlError('invalid_request', `unknown ticket picker action: ${String(rawAction)}`);
+    }
+    const action: TicketPickerAction = rawAction;
+
+    const ticketId = typeof params.ticketId === 'string' && params.ticketId.trim() ? params.ticketId.trim() : null;
+    const issueUrl = typeof params.issueUrl === 'string' && params.issueUrl.trim() ? params.issueUrl.trim() : null;
+    if ((ticketId === null) === (issueUrl === null)) {
+      throw controlError('invalid_request', 'provide exactly one of ticketId or issueUrl');
+    }
+
+    if (action !== 'set-ticket') {
+      const reason = ticketWorkActionDisabledReason({
+        displayName: lane.displayName,
+        status: lane.status,
+        hasClient: lane.client !== null,
+      });
+      if (reason) throw controlError('lane_busy', reason);
+    }
+
+    let ticket: LocalTicketDetail | null = null;
+    if (ticketId !== null) {
+      const loaded = await invoke<LocalTicketDetail | null>('acp_load_ticket_bundle', {
+        harnessId,
+        ticketId,
+      });
+      if (!loaded) throw controlError('not_found', `ticket ${ticketId} was not found`);
+      if (action !== 'set-ticket' && !loaded.github) {
+        throw controlError('invalid_request', githubIssueRefRequiredMessage(action, loaded));
+      }
+      await this.activateTicket(loaded);
+      ticket = loaded;
+    } else if (issueUrl !== null) {
+      const ref = this.host.parseIssueRef(issueUrl);
+      if (!ref) throw controlError('invalid_request', `invalid GitHub issue reference: ${issueUrl}`);
+      ticket = await this.setActiveTicket(ref);
+      if (!ticket) throw controlError('control_failed', 'could not activate selected ticket');
+    }
+
+    if (!ticket) throw controlError('control_failed', 'could not activate selected ticket');
+    if (action === 'set-ticket') {
+      return { snapshot: this.buildActiveTicketSnapshot(), action, started: false };
+    }
+    if (!ticket.github) {
+      throw controlError('invalid_request', githubIssueRefRequiredMessage(action, ticket));
+    }
+    await this.runTicketDockActionOnLane(lane, action, ticket.github.issueUrl);
+    return { snapshot: this.buildActiveTicketSnapshot(), action, started: true };
+  }
+
+  /** spec 419: run one of the six Ticket Dock issue actions in the target `lane`. */
+  async controlRunTicketAction(params: Record<string, unknown>): Promise<TicketActionReply> {
+    const lane = this.host.controlLane(params);
+    const verb = ticketDockActionFromData(typeof params.verb === 'string' ? params.verb : undefined);
+    if (!verb) throw controlError('invalid_request', `unknown ticket action: ${String(params.verb ?? '')}`);
+    const ticket = this.activeTicket;
+    if (!ticket?.github) {
+      throw controlError('invalid_request', githubIssueRefRequiredMessage(verb, ticket));
+    }
+    const reason = ticketWorkActionDisabledReason({
+      displayName: lane.displayName,
+      status: lane.status,
+      hasClient: lane.client !== null,
+    });
+    if (reason) throw controlError('lane_busy', reason);
+    if (this.dockActionStartingLaneId === lane.id) {
+      const label = TICKET_DOCK_ACTIONS.find((entry) => entry.verb === verb)?.label ?? verb;
+      throw controlError('lane_busy', `${label}: ${lane.displayName} is starting an action`);
+    }
+    await this.runTicketDockActionOnLane(lane, verb, ticket.github.issueUrl);
+    return { started: true, verb, lane: lane.displayName, ticketId: ticket.id };
+  }
+
+  /** spec 419: run the web-safe subset of built-in `#ticket` commands against `lane`. */
+  async controlTicketCommand(params: Record<string, unknown>): Promise<TicketCommandReply> {
+    const lane = this.host.controlLane(params);
+    const harnessId = this.host.harnessMemoryId;
+    if (!harnessId) throw controlError('unknown_harness', 'harness is not ready');
+    if (!Array.isArray(params.args) || !params.args.every((item): item is string => typeof item === 'string')) {
+      throw controlError('invalid_request', 'args must be an array of strings');
+    }
+    const args = params.args.map((part) => part.trim()).filter(Boolean);
+    const sub = args[0];
+    if (!sub) throw controlError('invalid_request', 'missing #ticket subcommand');
+    if (sub === 'add' || sub === 'open' || sub === 'path') {
+      throw controlError('unsupported_operation', `#ticket ${sub} is only available in Krypton desktop`);
+    }
+    if (sub === 'panel') {
+      throw controlError('invalid_request', '#ticket panel is handled locally by the client');
+    }
+    if (sub === 'new') {
+      const title = args.slice(1).join(' ').trim();
+      if (!title) throw controlError('invalid_request', 'usage: #ticket new <title>');
+      const ticket = await invoke<LocalTicketDetail>('acp_create_ticket_bundle', {
+        harnessId,
+        title,
+        github: null,
+      });
+      await this.activateTicket(ticket);
+      return { message: `ticket created → ${ticket.id}`, snapshot: this.buildActiveTicketSnapshot() };
+    }
+    if (sub === 'clear') {
+      if (!this.activeTicket) throw controlError('invalid_request', 'no working ticket set');
+      const id = this.activeTicket.id;
+      await this.clearActiveTicket();
+      return { message: `ticket cleared (${id}); bundle kept on disk`, snapshot: this.buildActiveTicketSnapshot() };
+    }
+    if (sub === 'refresh') {
+      if (!this.activeTicket) throw controlError('invalid_request', 'no working ticket set');
+      const id = this.activeTicket.id;
+      const reloaded = await this.reloadActiveTicket(true);
+      return {
+        message: reloaded ? `ticket refreshed → ${id}` : `ticket ${id} was removed; active ticket cleared`,
+        snapshot: this.buildActiveTicketSnapshot(),
+      };
+    }
+    if (sub === 'note') {
+      const markdown = args.slice(1).join(' ').trim();
+      if (!this.activeTicket || !markdown) {
+        throw controlError('invalid_request', 'usage: #ticket note <text> (with an active ticket)');
+      }
+      this.activeTicket = await invoke<LocalTicketDetail>('acp_append_ticket_note', {
+        harnessId,
+        ticketId: this.activeTicket.id,
+        markdown,
+      });
+      this.host.invalidate('rightRail');
+      emitTicketChanged(this.host, this.activeTicket?.id ?? null);
+      return { message: 'ticket note added', snapshot: this.buildActiveTicketSnapshot() };
+    }
+    if (sub === 'status') {
+      const status = args[1] as LocalTicketStatus | undefined;
+      if (!this.activeTicket) throw controlError('invalid_request', 'no working ticket set');
+      if (!status || !['todo', 'in_progress', 'blocked', 'done'].includes(status)) {
+        throw controlError('invalid_request', 'usage: #ticket status <todo | in_progress | blocked | done>');
+      }
+      const updated = await this.updateActiveTicketStatus(status);
+      if (!updated) throw controlError('control_failed', 'ticket status update failed');
+      return { message: `ticket status → ${status}`, snapshot: this.buildActiveTicketSnapshot() };
+    }
+    if (sub === 'work') {
+      if (!this.activeTicket) throw controlError('invalid_request', 'no working ticket set');
+      const reason = ticketWorkActionDisabledReason({
+        displayName: lane.displayName,
+        status: lane.status,
+        hasClient: lane.client !== null,
+      });
+      if (reason) throw controlError('lane_busy', reason);
+      const bound = await this.bindActiveTicket(lane);
+      if (!bound) throw controlError('control_failed', 'ticket worker assignment failed');
+      this.host.invalidate('rightRail');
+      return { message: `ticket assigned → ${lane.displayName}`, snapshot: this.buildActiveTicketSnapshot() };
+    }
+    if (sub === 'unlink') {
+      if (!this.activeTicket) throw controlError('invalid_request', 'no working ticket set');
+      this.activeTicket = await invoke<LocalTicketDetail>('acp_update_ticket_github', {
+        harnessId,
+        ticketId: this.activeTicket.id,
+        github: null,
+      });
+      this.host.invalidate('rightRail');
+      emitTicketChanged(this.host, this.activeTicket?.id ?? null);
+      return { message: 'GitHub reference removed; local bundle kept', snapshot: this.buildActiveTicketSnapshot() };
+    }
+    if (sub === 'link') {
+      const ref = this.host.parseIssueRef(args.slice(1).join(' '));
+      if (!ref || !this.activeTicket) {
+        throw controlError('invalid_request', 'usage: #ticket link <issue url | owner/repo#123>');
+      }
+      this.activeTicket = await invoke<LocalTicketDetail>('acp_update_ticket_github', {
+        harnessId,
+        ticketId: this.activeTicket.id,
+        github: this.host.githubReference(ref, this.activeTicket.github),
+      });
+      void this.enrichActiveTicket(this.activeTicket.id, this.activeTicket.github!);
+      this.host.invalidate('rightRail');
+      emitTicketChanged(this.host, this.activeTicket?.id ?? null);
+      return { message: `ticket linked → ${ref.repo}#${ref.number}`, snapshot: this.buildActiveTicketSnapshot() };
+    }
+    const ref = this.host.parseIssueRef(args.join(' '));
+    if (!ref) {
+      throw controlError(
+        'invalid_request',
+        'usage: #ticket [new | note | status | work | link | unlink | refresh | clear | <issue url | owner/repo#123>]',
+      );
+    }
+    const ticket = await this.setActiveTicket(ref);
+    if (!ticket) throw controlError('control_failed', 'could not activate ticket');
+    return { message: `ticket active → ${ticket.id}`, snapshot: this.buildActiveTicketSnapshot() };
   }
 
   async activateTicket(ticket: LocalTicketDetail): Promise<void> {
@@ -205,6 +510,7 @@ export class HarnessTicketController {
       await this.setTicketWorker(null);
     }
     this.host.invalidate('rightRail');
+    emitTicketChanged(this.host, this.activeTicket?.id ?? null);
   }
 
   async bindActiveTicket(lane: HarnessLane): Promise<boolean> {
@@ -248,15 +554,23 @@ export class HarnessTicketController {
       ? `ticket cleared (${id}); bundle kept on disk`
       : `ticket cleared for this session, but the saved pointer could not be updated`);
     this.host.invalidate('rightRail');
+    emitTicketChanged(this.host, null);
   }
 
   /** The lane's session ended (removed, restarted, `#new`): drop its worker
    *  binding and, spec 342, any issue action it was running. */
   async releaseLane(laneId: string): Promise<void> {
-    if (this.runningActions.delete(laneId)) this.renderTicketDock();
-    if (this.ticketWorker?.laneId !== laneId) return;
-    this.ticketWorker = null;
-    await this.setTicketWorker(null);
+    let changed = false;
+    if (this.runningActions.delete(laneId)) {
+      this.renderTicketDock();
+      changed = true;
+    }
+    if (this.ticketWorker?.laneId === laneId) {
+      this.ticketWorker = null;
+      await this.setTicketWorker(null);
+      changed = true;
+    }
+    if (changed) emitTicketChanged(this.host, this.activeTicket?.id ?? null);
   }
 
   /**
@@ -271,6 +585,7 @@ export class HarnessTicketController {
     const token = {};
     this.runningActions.set(lane.id, { ticketId: ticket.id, verb, laneName: lane.displayName, token });
     this.renderTicketDock();
+    emitTicketChanged(this.host, this.activeTicket?.id ?? null);
     return token;
   }
 
@@ -279,6 +594,7 @@ export class HarnessTicketController {
     if (this.runningActions.get(lane.id)?.token !== token) return;
     this.runningActions.delete(lane.id);
     this.renderTicketDock();
+    emitTicketChanged(this.host, this.activeTicket?.id ?? null);
   }
 
   /**
@@ -291,6 +607,7 @@ export class HarnessTicketController {
     if (!entry) return;
     this.runningActions.delete(lane.id);
     this.renderTicketDock();
+    emitTicketChanged(this.host, this.activeTicket?.id ?? null);
     if (stopReason !== 'end_turn' || lane.error) return;
     void this.recordAction(entry.ticketId, entry.verb, entry.laneName);
   }
@@ -307,8 +624,24 @@ export class HarnessTicketController {
       if (this.activeTicket?.id !== ticketId) return;
       this.activeTicket = detail;
       this.renderTicketDock();
+      emitTicketChanged(this.host, this.activeTicket?.id ?? null);
     } catch (e) {
       console.warn('[acp-harness] ticket action record failed; the run is not marked done:', e);
+    }
+  }
+
+  private async runTicketDockActionOnLane(
+    lane: HarnessLane,
+    action: TicketDockAction,
+    issueUrl: string,
+  ): Promise<void> {
+    this.dockActionStartingLaneId = lane.id;
+    try {
+      // Spec 343: the lane shows `#<verb>` as a run chip, as the typed verb does.
+      await this.host.trackCommandRun(lane, `#${action}`, () =>
+        this.host.runGithubIssuePromptVerb(lane, action, [issueUrl]));
+    } finally {
+      if (this.dockActionStartingLaneId === lane.id) this.dockActionStartingLaneId = null;
     }
   }
 
@@ -337,15 +670,7 @@ export class HarnessTicketController {
       this.host.flashChip(`${label}: ${lane.displayName} is starting an action`);
       return;
     }
-    this.dockActionStartingLaneId = lane.id;
-    const issueUrl = ticket.github.issueUrl;
-    try {
-      // Spec 343: the lane shows `#<verb>` as a run chip, as the typed verb does.
-      await this.host.trackCommandRun(lane, `#${action}`, () =>
-        this.host.runGithubIssuePromptVerb(lane, action, [issueUrl]));
-    } finally {
-      if (this.dockActionStartingLaneId === lane.id) this.dockActionStartingLaneId = null;
-    }
+    await this.runTicketDockActionOnLane(lane, action, ticket.github.issueUrl);
   }
 
   /** Refresh optional GitHub metadata without changing local context or status. */
@@ -380,6 +705,7 @@ export class HarnessTicketController {
         this.activeTicket = detail;
         this.renderTicketDock();
         if (this.ticketPicker) this.renderTicketOverlayEl();
+        emitTicketChanged(this.host, this.activeTicket?.id ?? null);
       }
     } catch (e) {
       console.warn('[acp-harness] ticket GitHub refresh failed; local ticket remains usable:', e);
@@ -481,6 +807,7 @@ export class HarnessTicketController {
       ticketId: env.ticketId,
     });
     this.renderTicketDock();
+    emitTicketChanged(this.host, this.activeTicket?.id ?? null);
   }
 
   async openActiveTicketAnalysis(): Promise<void> {
@@ -676,6 +1003,7 @@ export class HarnessTicketController {
         await this.setTicketWorker(null);
         await this.persistActiveTicketNow(null);
         this.host.invalidate('rightRail');
+        emitTicketChanged(this.host, null);
         this.host.flashChip(`ticket ${ticketId} was removed; active ticket cleared`);
         return null;
       }
@@ -684,6 +1012,7 @@ export class HarnessTicketController {
       // when the worker lane went idle (setLaneStatus → this reload).
       this.renderTicketDock();
       if (this.ticketPicker) this.renderTicketOverlayEl();
+      emitTicketChanged(this.host, this.activeTicket?.id ?? null);
       if (refreshGithub && detail.github) void this.enrichActiveTicket(ticketId, detail.github);
       return detail;
     } catch (e) {
@@ -823,6 +1152,7 @@ export class HarnessTicketController {
         });
         this.host.flashChip('ticket note added');
         this.host.invalidate('rightRail');
+        emitTicketChanged(this.host, this.activeTicket?.id ?? null);
       } catch (e) {
         this.host.flashChip(`ticket note failed: ${errorText(e)}`);
       }
@@ -842,6 +1172,7 @@ export class HarnessTicketController {
         });
         this.host.flashChip('ticket resource copied');
         this.host.invalidate('rightRail');
+        emitTicketChanged(this.host, this.activeTicket?.id ?? null);
       } catch (e) {
         this.host.flashChip(`ticket resource failed: ${errorText(e)}`);
       }
@@ -909,6 +1240,7 @@ export class HarnessTicketController {
         });
         this.host.flashChip('GitHub reference removed; local bundle kept');
         this.host.invalidate('rightRail');
+        emitTicketChanged(this.host, this.activeTicket?.id ?? null);
       } catch (e) {
         this.host.flashChip(`ticket unlink failed: ${errorText(e)}`);
       }
@@ -929,6 +1261,7 @@ export class HarnessTicketController {
         void this.enrichActiveTicket(this.activeTicket.id, this.activeTicket.github!);
         this.host.flashChip(`ticket linked → ${ref.repo}#${ref.number}`);
         this.host.invalidate('rightRail');
+        emitTicketChanged(this.host, this.activeTicket?.id ?? null);
       } catch (e) {
         this.host.flashChip(`ticket link failed: ${errorText(e)}`);
       }
@@ -1074,6 +1407,7 @@ export class HarnessTicketController {
       });
       this.activeTicket = detail;
       this.host.invalidate('rightRail');
+      emitTicketChanged(this.host, this.activeTicket?.id ?? null);
       return detail;
     } catch (e) {
       this.host.flashChip(`ticket status failed: ${errorText(e)}`);

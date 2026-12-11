@@ -416,4 +416,100 @@ describe('Harness Web question prompt (spec 413)', () => {
     }));
     expect(host.querySelector<HTMLElement>('.acp-harness__staging')?.hidden).toBe(true);
   });
+
+  it('mounts the Ticket Dock, opens Ticket Picker on `t`, and runs built-in #ticket commands (spec 419)', async () => {
+    const activeSnap = {
+      harnessId: 'harness',
+      ticket: {
+        id: 'KR-419',
+        title: 'Web ticket UI',
+        status: 'in_progress' as const,
+        github: {
+          issueKey: 'wk/krypton#419',
+          issueUrl: 'https://github.com/wk/krypton/issues/419',
+          repo: 'wk/krypton',
+          number: 419,
+          state: 'open',
+        },
+        worker: { laneDisplayName: 'OMP-2' },
+        contextExcerpt: 'Bring desktop ticket UI to web',
+        resourceCount: 0,
+        resources: [],
+        analysis: null,
+        lastProgressSummary: null,
+        actions: null,
+      },
+    };
+    let currentTicket: typeof activeSnap.ticket | null = activeSnap.ticket;
+    lanes[0] = { ...lanes[0], status: 'idle' };
+    vi.mocked(op).mockImplementation(async (operation, params) => {
+      switch (operation) {
+        case 'lane.list': return lanes;
+        case 'lane.items': return { items: [], live: { user: null, assistant: null, thought: null }, truncated: false };
+        case 'permission.list': return [];
+        case 'ticket.active': return { harnessId: 'harness', ticket: currentTicket };
+        case 'ticket.list':
+          return {
+            harnessId: 'harness',
+            source: params?.source ?? 'local',
+            rows: params?.source === 'local'
+              ? [{ kind: 'local', ticketId: 'KR-419', number: 419, title: 'Web ticket UI', labels: ['wk/krypton#419'], state: 'in_progress', url: 'https://github.com/wk/krypton/issues/419' }]
+              : [],
+          };
+        case 'ticket.select':
+          currentTicket = activeSnap.ticket;
+          return { snapshot: { harnessId: 'harness', ticket: currentTicket }, action: 'set-ticket', started: false };
+        case 'ticket.command':
+          if (Array.isArray(params?.args) && params.args[0] === 'clear') {
+            currentTicket = null;
+            return { message: 'ticket cleared (KR-419); bundle kept on disk', snapshot: { harnessId: 'harness', ticket: null } };
+          }
+          return { message: 'ticket note added', snapshot: { harnessId: 'harness', ticket: currentTicket } };
+        case 'ticket.action':
+          return { started: true, verb: params?.verb, lane: 'OMP-1', ticketId: 'KR-419' };
+        default: return null;
+      }
+    });
+
+    await act(async () => root.render(<HarnessWebApp />));
+
+    // Active ticket mounts the desktop dock and sets --dock-active on root.
+    const page = host.querySelector('.harness-web')!;
+    expect(page.classList.contains('acp-harness--dock-active')).toBe(true);
+    expect(host.querySelector('.acp-ticket-dock__head h2')?.textContent).toBe('Web ticket UI');
+
+    // `T` hides the dock; `T` shows it again.
+    await act(async () => press('T'));
+    expect(page.classList.contains('acp-harness--dock-active')).toBe(false);
+    await act(async () => press('T'));
+    expect(page.classList.contains('acp-harness--dock-active')).toBe(true);
+
+    // `t` opens the Ticket Picker modal and Enter selects the ticket.
+    await act(async () => press('t'));
+    const overlay = host.querySelector<HTMLElement>('.acp-harness__ticket-overlay')!;
+    expect(overlay.hidden).toBe(false);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(vi.mocked(op)).toHaveBeenCalledWith('ticket.select', {
+      lane: 'OMP-1',
+      ticketId: 'KR-419',
+      action: 'set-ticket',
+    });
+    expect(overlay.hidden).toBe(true);
+
+    // Built-in `#ticket clear` in composer runs `ticket.command`, not `lane.send`.
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea.acp-harness__input')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(textarea, '#ticket clear');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(vi.mocked(op)).toHaveBeenCalledWith('ticket.command', { lane: 'OMP-1', args: ['clear'] });
+    expect(vi.mocked(op)).not.toHaveBeenCalledWith('lane.send', expect.anything());
+    expect(page.classList.contains('acp-harness--dock-active')).toBe(false);
+  });
 });
